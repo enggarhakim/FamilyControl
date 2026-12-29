@@ -13,14 +13,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash # enables pipefail, so "| tee" cannot hide a failure
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -94,13 +93,16 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
+        shell: bash
         working-directory: backend
+    env:
+      NO_COLOR: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25" # minimum for the Firebase emulators
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
