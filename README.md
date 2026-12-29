@@ -43,3 +43,7 @@ cd backend && npm ci && npm test        # Firestore rules, needs Node 24 and Jav
 ## Documentation
 
 [Plan](docs/IMPLEMENTATION_PLAN.md) · [Status](docs/STATUS.md) · [Decisions](docs/DECISIONS.md) · [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Release](docs/RELEASE.md) · [References](docs/REFERENCES.md)
+
+## License
+
+[Apache License 2.0](LICENSE). You may use, change and redistribute this project, including commercially, if you keep the license and the attribution in [NOTICE](NOTICE), which names Enggar Hakim (@enggarhakim) and this repository as the source.
