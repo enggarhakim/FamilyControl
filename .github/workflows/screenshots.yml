@@ -25,7 +25,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
-      - run: ./gradlew :app:testDemoDebugUnitTest -PscreenshotDir="$PWD/build/screenshots"
+      # --rerun: a cached test result would not write any image.
+      - run: ./gradlew :app:testDemoDebugUnitTest --rerun -PscreenshotDir="$PWD/build/screenshots"
       - name: Resize and build an overview
         run: |
           python3 -m venv /tmp/venv && /tmp/venv/bin/pip -q install pillow
