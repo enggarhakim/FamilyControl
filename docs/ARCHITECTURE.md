@@ -4,9 +4,10 @@
 app/                 the only Android application module
   src/main/          UI, view model, role controllers, local session storage
   src/demo/          DemoBackend with synthetic data
-  src/prod/          backend that refuses everything until Phase 2
+  src/prod/          Firebase and Worker client; refuses everything without configuration
 core/domain/         pure Kotlin: roles, navigation guard, usage, policy, invitations, reset
-backend/             Firestore rules (deny all) and emulator tests
+backend/worker/      server functions for Cloudflare Workers
+backend/             Firestore rules, unit and emulator tests
 ```
 
 ## Role lifecycle
@@ -23,7 +24,20 @@ backend/             Firestore rules (deny all) and emulator tests
 2. `BackendServices.parent()` and `child()` return null for any other session, and the two repository interfaces share no write operations.
 3. `AppViewModel` creates one role controller per enrollment and cancels its scope on reset.
 
-These are client-side guards against mistakes. They are not a security boundary: a modified client can bypass them. Phase 2 enforces the same rules on the server.
+These are client-side guards against mistakes. They are not a security boundary: a modified client can bypass them. The server enforces the same rules.
+
+## Server
+
+```text
+app (prod) --reads, own status--> Firestore, limited by firestore.rules
+app (prod) --everything that grants, changes or ends access--> Worker --> Firestore
+```
+
+- `families/{f}/members/{uid}` is the only source of authority. The rules and the Worker read it on every request, so revoking takes effect at once even though a token lives longer.
+- A guardian signs in with Google and gets one family. A child phone gets an identity of its own, `device_{id}`, through a custom token that the Worker issues when an invitation is accepted. Custom-token users can never act as guardian.
+- Codes are stored as an HMAC with a server secret. Each decision runs in one Firestore transaction, so two phones cannot use the same code.
+- `service.js` contains all decisions and knows nothing about HTTP or Firestore. The same scenarios run against memory and against the emulator.
+- Firestore keeps its cache in memory only; family data is not written to the phone.
 
 ## Data states
 

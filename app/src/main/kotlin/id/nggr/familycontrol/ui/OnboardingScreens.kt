@@ -137,7 +137,7 @@ fun GuardianSignInScreen(viewModel: AppViewModel, form: FormStatus) = Page(
     if (viewModel.canEnroll) {
         form.error?.let { ErrorNote(stringResource(it)) }
         WideButton(
-            stringResource(R.string.signin_demo),
+            stringResource(R.string.signin_action),
             busy = form.busy,
             onClick = viewModel::signInGuardian,
         )

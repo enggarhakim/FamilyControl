@@ -7,6 +7,7 @@ enum class Destination(val role: Role, val isTab: Boolean) {
     PARENT_RULES(Role.PARENT, true),
     PARENT_SETTINGS(Role.PARENT, true),
     PARENT_PAIRING(Role.PARENT, false),
+    PARENT_DEVICES(Role.PARENT, false),
     PARENT_PRIVACY(Role.PARENT, false),
     PARENT_AUDIT(Role.PARENT, false),
     PARENT_RESET(Role.PARENT, false),

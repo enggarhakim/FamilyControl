@@ -19,9 +19,11 @@ import id.nggr.familycontrol.domain.Load
 import id.nggr.familycontrol.domain.ManagementCapability
 import id.nggr.familycontrol.domain.ParentRepository
 import id.nggr.familycontrol.domain.ResetGateway
+import id.nggr.familycontrol.domain.RevokeResult
 import id.nggr.familycontrol.domain.Role
 import id.nggr.familycontrol.domain.SessionEvent
 import id.nggr.familycontrol.domain.SessionState
+import id.nggr.familycontrol.domain.UnlinkCode
 import id.nggr.familycontrol.domain.UsageDay
 import id.nggr.familycontrol.domain.UsageReport
 import java.time.Clock
@@ -107,6 +109,7 @@ class DemoBackend : BackendServices, DemoControls, EnrollmentGateway, ResetGatew
         mapOf(Fixtures.NAYA to Fixtures.policy, Fixtures.RAKA to FamilyPolicy(0, null, null)),
     )
     private val childSync = MutableStateFlow(Fixtures.ago(12))
+    private val revoked = MutableStateFlow(emptySet<String>())
     private val ledger = InvitationLedger(Clock.systemUTC())
 
     init {
@@ -138,11 +141,12 @@ class DemoBackend : BackendServices, DemoControls, EnrollmentGateway, ResetGatew
         DeviceBinding("demo-family", "demo-${role.name.lowercase()}", name),
     )
 
-    override suspend fun isAuthorized(session: SessionState.Active, approvalCode: String) =
-        session.role == Role.PARENT || approvalCode == this.approvalCode
-
-    override suspend fun revoke(session: SessionState.Active): Result<Unit> =
-        if (scenario.value == DemoScenario.OFFLINE) offline() else Result.success(Unit)
+    override suspend fun revoke(session: SessionState.Active, approvalCode: String) = when {
+        scenario.value == DemoScenario.OFFLINE -> RevokeResult.FAILED
+        session.role == Role.CHILD && approvalCode != this.approvalCode ->
+            RevokeResult.NOT_AUTHORIZED
+        else -> RevokeResult.REVOKED
+    }
 
     override suspend fun clearRoleData(session: SessionState.Active): Result<Unit> {
         policies.value = mapOf(
@@ -150,6 +154,7 @@ class DemoBackend : BackendServices, DemoControls, EnrollmentGateway, ResetGatew
             Fixtures.RAKA to FamilyPolicy(0, null, null),
         )
         childSync.value = Fixtures.ago(12)
+        revoked.value = emptySet()
         issueDemoCodes()
         return Result.success(Unit)
     }
@@ -178,7 +183,7 @@ class DemoBackend : BackendServices, DemoControls, EnrollmentGateway, ResetGatew
         }
 
     private inner class DemoParent : ParentRepository {
-        override fun devices(): Flow<Load<List<DeviceOverview>>> = scenario.map { scenario ->
+        override fun devices() = combine(scenario, revoked) { scenario, revoked ->
             listOf(
                 DeviceOverview(
                     DeviceStatus(Fixtures.NAYA, "Naya", "Android 15", 68, Fixtures.ago(12)),
@@ -189,7 +194,7 @@ class DemoBackend : BackendServices, DemoControls, EnrollmentGateway, ResetGatew
                     DeviceStatus(Fixtures.RAKA, "Raka", "Android 13", null, Fixtures.ago(320)),
                     Load.PermissionMissing,
                 ),
-            ).under(scenario)
+            ).filterNot { it.status.id in revoked }.under(scenario)
         }
 
         override fun policy(deviceId: String): Flow<FamilyPolicy> =
@@ -216,6 +221,18 @@ class DemoBackend : BackendServices, DemoControls, EnrollmentGateway, ResetGatew
                     clock.instant() + Duration.ofMinutes(10),
                 ),
             )
+        }
+
+        override suspend fun createUnlinkCode(deviceId: String): Result<UnlinkCode> {
+            if (scenario.value == DemoScenario.OFFLINE) return offline()
+            val expiresAt = clock.instant() + Duration.ofMinutes(10)
+            return Result.success(UnlinkCode(deviceId, approvalCode, expiresAt))
+        }
+
+        override suspend fun revokeDevice(deviceId: String): Result<Unit> {
+            if (scenario.value == DemoScenario.OFFLINE) return offline()
+            revoked.update { it + deviceId }
+            return Result.success(Unit)
         }
     }
 

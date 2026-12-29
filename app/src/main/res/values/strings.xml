@@ -44,7 +44,7 @@
 
     <string name="signin_title">Masuk sebagai orang tua</string>
     <string name="signin_body">Akun orang tua dipakai untuk menghubungkan HP anak dan menjaga data keluarga tetap terpisah.</string>
-    <string name="signin_demo">Masuk dengan akun demo</string>
+    <string name="signin_action">Masuk dengan akun demo</string>
     <string name="unconfigured">Versi ini belum tersambung ke layanan akun, jadi belum bisa dipakai masuk atau menghubungkan HP.</string>
     <string name="pair_title">Hubungkan dengan orang tua</string>
     <string name="pair_body">Minta orang tuamu membuka Family Guard dan menunjukkan kode 6 angka.</string>
@@ -58,6 +58,7 @@
     <string name="pair_invalid">Kode tidak cocok atau sudah dipakai. Minta kode baru.</string>
     <string name="pair_expired">Kode sudah kedaluwarsa. Minta kode baru.</string>
     <string name="pair_locked">Terlalu banyak percobaan. Tunggu 15 menit, lalu coba lagi.</string>
+    <string name="pair_unavailable">Kode belum bisa diperiksa. Pastikan HP tersambung ke internet, lalu coba lagi.</string>
     <string name="enroll_failed">Belum berhasil tersambung. Coba lagi.</string>
 
     <string name="tab_home">Beranda</string>
@@ -109,6 +110,14 @@
     <string name="account">Akun</string>
     <string name="pair_device">Hubungkan HP anak</string>
     <string name="pair_device_body">Buka Family Guard di HP anak, pilih Saya Anak, lalu masukkan kode ini.</string>
+    <string name="devices_title">HP yang terhubung</string>
+    <string name="devices_body">Kode persetujuan dipakai saat anak melepas tautan dari HP-nya. Jika HP hilang, cabut aksesnya dari sini.</string>
+    <string name="create_unlink_code">Buat kode persetujuan</string>
+    <string name="revoke_device">Cabut akses HP ini</string>
+    <string name="revoke_title">Cabut akses %1$s?</string>
+    <string name="revoke_body">HP ini langsung berhenti berbagi data. Untuk menghubungkannya lagi, buat kode undangan baru.</string>
+    <string name="revoke_confirm">Cabut akses</string>
+    <string name="request_failed">Permintaan belum berhasil. Periksa koneksi, lalu coba lagi.</string>
     <string name="create_code">Buat kode undangan</string>
     <string name="code_valid_until">Berlaku sampai %1$s dan hanya bisa dipakai sekali.</string>
     <string name="code_demo_note">Mode demo tidak menghubungkan dua HP sungguhan. Kode ini hanya untuk mencoba alurnya di HP anak.</string>
@@ -117,6 +126,7 @@
     <string name="phase_note">Versi ini belum membaca data pemakaian HP dan belum mengirim apa pun ke internet.</string>
     <string name="audit_title">Riwayat kejadian</string>
     <string name="audit_paired">HP dihubungkan</string>
+    <string name="audit_unlinked">Tautan HP dilepas</string>
     <string name="audit_policy">Aturan diubah</string>
     <string name="audit_requested">Permintaan lihat layar</string>
     <string name="audit_declined">Berbagi layar tidak disetujui</string>
@@ -148,6 +158,9 @@
     <string name="state_offline_title">Tidak ada koneksi</string>
     <string name="state_offline_cached">Menampilkan data terakhir yang tersimpan di HP ini.</string>
     <string name="state_offline_body">Sambungkan HP ini ke internet, lalu buka lagi halaman ini.</string>
+    <string name="state_ended_title">HP ini sudah tidak terhubung</string>
+    <string name="state_ended_body">Aksesnya sudah dicabut, jadi tidak ada data yang dibagikan lagi.</string>
+    <string name="pair_again">Mulai dari awal</string>
     <string name="state_failed_title">Data gagal dimuat</string>
     <string name="state_failed_body">Data Anda tidak berubah. Coba lagi sebentar lagi.</string>
 

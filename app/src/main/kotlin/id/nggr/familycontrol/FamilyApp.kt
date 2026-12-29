@@ -19,12 +19,19 @@ interface DemoControls {
     fun select(scenario: DemoScenario)
 }
 
-/** Each environment source set (demo, prod) provides exactly one `createEnvironment()`. */
+/** Each environment source set (demo, prod) provides exactly one `createEnvironment(app)`. */
 class AppEnvironment(val name: String, val services: BackendServices, val demo: DemoControls?)
 
 /** Small explicit dependency container. */
 class FamilyApp : Application() {
-    val environment: AppEnvironment by lazy { createEnvironment() }
+    lateinit var environment: AppEnvironment
+        private set
+
+    /** Created here because the real environment has to see the first activity start. */
+    override fun onCreate() {
+        super.onCreate()
+        environment = createEnvironment(this)
+    }
 
     val sessionStore: SessionStore by lazy {
         DataStoreSessionStore(

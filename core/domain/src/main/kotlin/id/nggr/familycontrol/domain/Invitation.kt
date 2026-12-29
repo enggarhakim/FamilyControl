@@ -15,12 +15,15 @@ sealed interface InvitationCheck {
     data object Expired : InvitationCheck
 
     data object TooManyAttempts : InvitationCheck
+
+    /** The server could not be asked. Says nothing about the code. */
+    data object Unavailable : InvitationCheck
 }
 
 /**
  * Rules for short-lived, single-use invitations.
  *
- * This is the reference behaviour used by the demo. In Phase 2 the server owns these rules and a
+ * Used by the demo only. For real families `backend/worker/src/service.js` owns these rules, and a
  * client-side result never grants access.
  */
 class InvitationLedger(

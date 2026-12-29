@@ -1,0 +1,10 @@
+{
+  // Not deployed yet. See docs/BACKEND_SETUP.md. SERVICE_ACCOUNT and CODE_SECRET are secrets:
+  // set them with `wrangler secret put`, never in this file.
+  "name": "family-guard-dev",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "FIREBASE_PROJECT_ID": "REPLACE_ME" },
+  "triggers": { "crons": ["17 18 * * *"] }
+}

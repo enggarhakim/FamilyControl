@@ -24,10 +24,22 @@ android {
             dimension = "environment"
             versionNameSuffix = "-demo"
         }
-        create("prod") { dimension = "environment" }
+        create("prod") {
+            dimension = "environment"
+            // Public client configuration, not secrets. Empty values give a build that refuses to
+            // enroll. See docs/BACKEND_SETUP.md.
+            for (name in listOf("API_URL", "FIREBASE_PROJECT_ID", "FIREBASE_APP_ID", "FIREBASE_API_KEY", "GOOGLE_WEB_CLIENT_ID")) {
+                val value = providers.gradleProperty("familyGuard.$name").getOrElse("")
+                require(value.none { it == '"' || it == '\\' }) { "Invalid familyGuard.$name" }
+                buildConfigField("String", name, "\"$value\"")
+            }
+        }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -67,6 +79,15 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
+
+    // Only the real environment can reach a network. The demo stays without any permission.
+    "prodImplementation"(platform(libs.firebase.bom))
+    "prodImplementation"(libs.firebase.auth)
+    "prodImplementation"(libs.firebase.firestore)
+    "prodImplementation"(libs.credentials)
+    "prodImplementation"(libs.credentials.play.services)
+    "prodImplementation"(libs.googleid)
+    "prodImplementation"(libs.coroutines.play.services)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit)

@@ -174,6 +174,7 @@ fun <T> LoadContent(load: Load<T>, content: @Composable (T) -> Unit) {
         Load.PermissionMissing ->
             StateMessage(R.string.state_permission_title, R.string.state_permission_body)
         Load.Failed -> StateMessage(R.string.state_failed_title, R.string.state_failed_body)
+        Load.AccessEnded -> StateMessage(R.string.state_ended_title, R.string.state_ended_body)
         is Load.Offline -> {
             val cached = load.cached
             StateMessage(

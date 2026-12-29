@@ -20,6 +20,9 @@ sealed interface Load<out T> {
     data class Offline<T>(val cached: T?) : Load<T>
 
     data object Failed : Load<Nothing>
+
+    /** The server ended this phone's access. */
+    data object AccessEnded : Load<Nothing>
 }
 
 data class DeviceStatus(
@@ -32,7 +35,16 @@ data class DeviceStatus(
 
 data class DeviceOverview(val status: DeviceStatus, val usage: Load<UsageReport>)
 
-enum class AuditType { DEVICE_PAIRED, POLICY_CHANGED, SHARING_REQUESTED, SHARING_DECLINED }
+enum class AuditType {
+    DEVICE_PAIRED,
+    DEVICE_UNLINKED,
+    POLICY_CHANGED,
+    SHARING_REQUESTED,
+    SHARING_DECLINED,
+}
+
+/** Lets one child phone unlink itself while the guardian is present. */
+data class UnlinkCode(val deviceId: String, val code: String, val expiresAt: Instant)
 
 data class AuditEvent(val id: String, val type: AuditType, val actor: String, val at: Instant)
 
@@ -47,6 +59,11 @@ interface ParentRepository {
     fun auditEvents(): Flow<Load<List<AuditEvent>>>
 
     suspend fun createInvitation(): Result<Invitation>
+
+    suspend fun createUnlinkCode(deviceId: String): Result<UnlinkCode>
+
+    /** Ends a phone's access at once, for example after it was lost. */
+    suspend fun revokeDevice(deviceId: String): Result<Unit>
 }
 
 data class ChildOverview(

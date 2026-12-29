@@ -17,10 +17,12 @@
 | 13 | 2026-12-29 | Unavailable features are described in text and have no buttons | Controls must not look functional before they are |
 | 14 | 2026-12-29 | Apache License 2.0 with a `NOTICE` file | Owner wants free use with attribution to the developer and this repository |
 | 15 | 2026-12-29 | Guardians sign in with Google | Owner's choice. No new password to manage |
+| 16 | 2026-12-29 | Server functions run on Cloudflare Workers Free instead of Cloud Functions | Owner approved it to avoid the Blaze plan. The security requirements stay the same |
+| 17 | 2026-12-29 | Rules for a phone are saved through the Worker | The change and its history entry are written together; clients cannot write history |
+| 18 | 2026-12-29 | Approval code and revocation are one server step | A code can no longer be accepted without the access ending |
+| 19 | 2026-12-29 | Client configuration comes from Gradle properties, not `google-services.json` | A public repository stays free of project files, and an unconfigured build refuses to enroll |
+| 20 | 2026-12-29 | The prod environment requests network access | Needed to reach the server. The demo still requests nothing; both lists are tested |
 
 ## Open questions for the owner
 
-1. Where should the server-side functions run? Proposed: keep Firebase Auth, Firestore and Cloud Messaging on the free Spark plan and run the functions on Cloudflare Workers Free instead of Cloud Functions, which need the Blaze plan. This changes the specification, so it needs the owner's approval.
-2. Which Google account will own the Firebase development project?
-
-Answered: licence (decision 14) and guardian sign-in (decision 15).
+1. Which Google account will own the Firebase development project?

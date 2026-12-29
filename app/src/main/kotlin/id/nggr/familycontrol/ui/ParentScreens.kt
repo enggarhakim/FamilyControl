@@ -7,14 +7,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +39,14 @@ import id.nggr.familycontrol.R
 import id.nggr.familycontrol.domain.BedtimeWindow
 import id.nggr.familycontrol.domain.Destination
 import id.nggr.familycontrol.domain.DeviceOverview
+import id.nggr.familycontrol.domain.DeviceStatus
 import id.nggr.familycontrol.domain.FamilyPolicy
 import id.nggr.familycontrol.domain.Freshness
 import id.nggr.familycontrol.domain.Load
 import id.nggr.familycontrol.domain.Role
 import id.nggr.familycontrol.domain.SessionState
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalTime
 import kotlinx.coroutines.launch
 
@@ -58,6 +64,7 @@ fun ParentScreen(
         Destination.PARENT_RULES -> ParentRules(controller)
         Destination.PARENT_SETTINGS -> ParentSettings(session, viewModel)
         Destination.PARENT_PAIRING -> ParentPairing(controller, viewModel)
+        Destination.PARENT_DEVICES -> ParentDevices(controller, viewModel)
         Destination.PARENT_PRIVACY -> Page(
             stringResource(R.string.privacy_title),
             stringResource(R.string.phase_note),
@@ -296,6 +303,7 @@ private fun ParentSettings(session: SessionState.Active, viewModel: AppViewModel
         }
         Panel {
             LinkRow(stringResource(R.string.pair_device), { viewModel.open(Destination.PARENT_PAIRING) })
+            LinkRow(stringResource(R.string.devices_title), { viewModel.open(Destination.PARENT_DEVICES) })
             LinkRow(stringResource(R.string.privacy_title), { viewModel.open(Destination.PARENT_PRIVACY) })
             LinkRow(stringResource(R.string.audit_title), { viewModel.open(Destination.PARENT_AUDIT) })
             LinkRow(
@@ -306,31 +314,105 @@ private fun ParentSettings(session: SessionState.Active, viewModel: AppViewModel
         }
     }
 
+/** A one-time code, large enough to read from the other phone. */
+@Composable
+private fun CodePanel(code: String, expiresAt: Instant, controller: ParentController) =
+    Panel(MaterialTheme.colorScheme.primaryContainer) {
+        Text(
+            code.chunked(3).joinToString(" "),
+            style = MaterialTheme.typography.displaySmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        Text(
+            stringResource(R.string.code_valid_until, expiresAt.timeLabel(controller.clock)),
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+    }
+
 @Composable
 private fun ParentPairing(controller: ParentController, viewModel: AppViewModel) {
     val invitation by controller.invitation.collectAsStateWithLifecycle()
+    val busy by controller.busy.collectAsStateWithLifecycle()
+    val failed by controller.requestFailed.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { controller.clearRequestError() }
     Page(
         stringResource(R.string.pair_device),
         stringResource(R.string.pair_device_body),
         viewModel::back,
     ) {
-        invitation?.let {
-            Panel(MaterialTheme.colorScheme.primaryContainer) {
-                Text(
-                    it.code.chunked(3).joinToString(" "),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    stringResource(
-                        R.string.code_valid_until,
-                        it.expiresAt.timeLabel(controller.clock),
-                    ),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
+        invitation?.let { CodePanel(it.code, it.expiresAt, controller) }
+        if (viewModel.demo != null) Note(stringResource(R.string.code_demo_note))
+        if (failed) ErrorNote(stringResource(R.string.request_failed))
+        WideButton(
+            stringResource(R.string.create_code),
+            busy = busy,
+            onClick = controller::createInvitation,
+        )
+    }
+}
+
+@Composable
+private fun ParentDevices(controller: ParentController, viewModel: AppViewModel) {
+    val devices by controller.devices.collectAsStateWithLifecycle()
+    val unlinkCode by controller.unlinkCode.collectAsStateWithLifecycle()
+    val busy by controller.busy.collectAsStateWithLifecycle()
+    val failed by controller.requestFailed.collectAsStateWithLifecycle()
+    var revoking by remember { mutableStateOf<DeviceStatus?>(null) }
+    LaunchedEffect(Unit) { controller.clearRequestError() }
+    Page(
+        stringResource(R.string.devices_title),
+        stringResource(R.string.devices_body),
+        viewModel::back,
+    ) {
+        if (failed) ErrorNote(stringResource(R.string.request_failed))
+        LoadContent(devices) { list ->
+            for (device in list) key(device.status.id) {
+                val status = device.status
+                Panel {
+                    SectionTitle(status.childName)
+                    Note(status.model)
+                    unlinkCode?.takeIf { it.deviceId == status.id }
+                        ?.let { CodePanel(it.code, it.expiresAt, controller) }
+                    OutlinedButton(
+                        onClick = { controller.createUnlinkCode(status.id) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        enabled = !busy,
+                    ) { Text(stringResource(R.string.create_unlink_code)) }
+                    TextButton(
+                        onClick = { revoking = status },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        enabled = !busy,
+                    ) {
+                        Text(
+                            stringResource(R.string.revoke_device),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
         }
-        if (viewModel.demo != null) Note(stringResource(R.string.code_demo_note))
-        WideButton(stringResource(R.string.create_code), onClick = controller::createInvitation)
+    }
+    revoking?.let { status ->
+        AlertDialog(
+            onDismissRequest = { revoking = null },
+            title = { Text(stringResource(R.string.revoke_title, status.childName)) },
+            text = { Text(stringResource(R.string.revoke_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        revoking = null
+                        controller.revokeDevice(status.id)
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.revoke_confirm),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { revoking = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }

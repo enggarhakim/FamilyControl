@@ -1,8 +1,50 @@
 rules_version = '2';
 
-// Phase 1: nothing is open. Phase 2 adds narrow, tested rules per path. Keep this default.
+// Clients can read their own family and report their own status. Everything that grants, changes
+// or ends access is written by the Worker, which does not go through these rules.
 service cloud.firestore {
   match /databases/{database}/documents {
+    match /families/{familyId} {
+      // Read on every request, so a revoked phone loses access even with a valid token.
+      function member() {
+        return get(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid)).data;
+      }
+      function isGuardian() {
+        return request.auth != null && member().status == 'ACTIVE' && member().role == 'PARENT';
+      }
+      function isDevice(deviceId) {
+        return request.auth != null && member().status == 'ACTIVE' && member().role == 'CHILD'
+          && member().deviceId == deviceId;
+      }
+
+      allow get: if request.auth != null && member().status == 'ACTIVE';
+
+      match /members/{uid} {
+        allow get: if request.auth != null && request.auth.uid == uid;
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isGuardian() || isDevice(deviceId);
+        allow list: if isGuardian();
+        allow update: if isDevice(deviceId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['batteryPercent', 'lastSeenAt'])
+          && request.resource.data.lastSeenAt == request.time
+          && (request.resource.data.batteryPercent == null
+            || (request.resource.data.batteryPercent is int
+              && request.resource.data.batteryPercent >= 0
+              && request.resource.data.batteryPercent <= 100));
+
+        match /policies/current {
+          allow get: if isGuardian() || isDevice(deviceId);
+        }
+        match /auditEvents/{eventId} {
+          allow read: if isGuardian() || isDevice(deviceId);
+        }
+      }
+    }
+
+    // Default for every other path, including usage data until Phase 3.
     match /{document=**} {
       allow read, write: if false;
     }

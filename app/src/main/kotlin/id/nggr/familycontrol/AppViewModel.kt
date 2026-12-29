@@ -107,6 +107,7 @@ class AppViewModel(
             InvitationCheck.Invalid -> FormStatus(error = R.string.pair_invalid)
             InvitationCheck.Expired -> FormStatus(error = R.string.pair_expired)
             InvitationCheck.TooManyAttempts -> FormStatus(error = R.string.pair_locked)
+            InvitationCheck.Unavailable -> FormStatus(error = R.string.pair_unavailable)
         }
     }
 

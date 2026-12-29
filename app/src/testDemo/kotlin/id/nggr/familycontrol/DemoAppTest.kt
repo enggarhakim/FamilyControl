@@ -157,6 +157,22 @@ class DemoAppTest {
     }
 
     @Test
+    fun parentCreatesUnlinkCodeAndRevokesPhone() {
+        enrollParent()
+        tap("Pengaturan")
+        tap("HP yang terhubung")
+        awaitText("Raka")
+        rule.onAllNodes(hasText("Buat kode persetujuan"))[0].performScrollTo().performClick()
+        awaitText("246 810")
+        screenshot("11-orangtua-hp-terhubung")
+        rule.onAllNodes(hasText("Cabut akses HP ini"))[0].performScrollTo().performClick()
+        awaitText("Cabut akses Naya?")
+        rule.onNode(hasText("Cabut akses") and hasClickAction()).performClick()
+        awaitGone("Naya")
+        awaitText("Raka")
+    }
+
+    @Test
     fun enrollmentSurvivesRecreation() {
         enrollChild()
         rule.activityRule.scenario.recreate()

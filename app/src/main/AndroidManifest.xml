@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Phase 1 requests no permissions and declares no services. ManifestPrivacyTest enforces it. -->
+<!-- Requests no permissions and declares no services. Libraries of the prod environment add
+     network access. DemoAppTest and ProdAppTest enforce both lists. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Declares this openly as a parental monitoring app. Google Play documents the flag at

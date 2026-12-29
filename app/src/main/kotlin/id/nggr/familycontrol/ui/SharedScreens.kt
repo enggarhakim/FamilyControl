@@ -48,6 +48,7 @@ fun AuditScreen(controller: RoleController, onBack: () -> Unit) {
 private val AuditType.label: Int
     get() = when (this) {
         AuditType.DEVICE_PAIRED -> R.string.audit_paired
+        AuditType.DEVICE_UNLINKED -> R.string.audit_unlinked
         AuditType.POLICY_CHANGED -> R.string.audit_policy
         AuditType.SHARING_REQUESTED -> R.string.audit_requested
         AuditType.SHARING_DECLINED -> R.string.audit_declined

@@ -8,6 +8,7 @@ import id.nggr.familycontrol.domain.FamilyPolicy
 import id.nggr.familycontrol.domain.Invitation
 import id.nggr.familycontrol.domain.Load
 import id.nggr.familycontrol.domain.ParentRepository
+import id.nggr.familycontrol.domain.UnlinkCode
 import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -53,8 +54,35 @@ class ParentController(
     suspend fun savePolicy(deviceId: String, policy: FamilyPolicy): Boolean =
         repository.savePolicy(deviceId, policy.copy(version = policy.version + 1)).isSuccess
 
-    fun createInvitation() {
-        scope.launch { _invitation.value = repository.createInvitation().getOrNull() }
+    private val _unlinkCode = MutableStateFlow<UnlinkCode?>(null)
+    val unlinkCode = _unlinkCode.asStateFlow()
+
+    /** True while a request runs, so a second tap cannot create another code. */
+    private val _busy = MutableStateFlow(false)
+    val busy = _busy.asStateFlow()
+
+    private val _requestFailed = MutableStateFlow(false)
+    val requestFailed = _requestFailed.asStateFlow()
+
+    fun createInvitation() = request { repository.createInvitation().onSuccess { _invitation.value = it } }
+
+    fun createUnlinkCode(deviceId: String) = request {
+        repository.createUnlinkCode(deviceId).onSuccess { _unlinkCode.value = it }
+    }
+
+    fun revokeDevice(deviceId: String) = request { repository.revokeDevice(deviceId) }
+
+    fun clearRequestError() {
+        _requestFailed.value = false
+    }
+
+    private fun request(action: suspend () -> Result<*>) {
+        if (!_busy.compareAndSet(expect = false, update = true)) return
+        _requestFailed.value = false
+        scope.launch {
+            _requestFailed.value = action().isFailure
+            _busy.value = false
+        }
     }
 }
 

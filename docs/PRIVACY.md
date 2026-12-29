@@ -2,15 +2,29 @@
 
 ## What this version does
 
-Phase 1 declares no permissions and no services. All values on screen are synthetic. Only the chosen role and a demo enrollment are stored on the phone. Backup and device transfer are disabled.
+The demo requests no permissions, and all its values are synthetic. The `prod` environment requests network access only. It is not deployed, so no real data is collected yet.
+
+The phone stores the chosen role and the enrollment. Backup and device transfer are disabled.
+
+## What the server will store (Phase 2)
+
+| Data | Purpose | Visible to | Retention |
+|---|---|---|---|
+| Google account ID | Recognise the guardian | Server only | Until the account is deleted |
+| Guardian's Google display name | Show the child who is linked | Linked child | Until the account is deleted |
+| Name given to the child's phone | Tell phones apart | Linked guardian, that child | Until the account is deleted |
+| Rules and their history | Show what was changed | Linked guardian, that child | See open point below |
+| Battery percentage | Device status | Linked guardian, that child | Latest value only |
+| Time of last sync | Show how fresh the data is | Linked guardian, that child | Latest value only |
+| Codes (as HMAC) and failure counters | Pairing and protection against guessing | Server only | Removed daily after they expire |
+
+Open point: removal of old history and account deletion are not built yet.
 
 ## Planned collection (Phase 3)
 
 | Data | Purpose | Visible to | Retention |
 |---|---|---|---|
 | App name and daily foreground time | Usage summary | Linked guardian, the child | 30 days |
-| Battery percentage | Device status | Linked guardian, the child | Latest value only |
-| Time of last sync | Show how fresh the data is | Linked guardian, the child | Latest value only |
 
 ## Never collected
 

@@ -34,7 +34,7 @@ fun ChildScreen(
 ) {
     val overview by controller.overview.collectAsStateWithLifecycle()
     when (destination) {
-        Destination.CHILD_HOME -> ChildHome(overview, controller)
+        Destination.CHILD_HOME -> ChildHome(overview, controller, form, viewModel)
         Destination.CHILD_RULES -> ChildRules(overview, controller)
         Destination.CHILD_PRIVACY -> ChildPrivacy(session, overview, viewModel)
         Destination.CHILD_AUDIT -> AuditScreen(controller, viewModel::back)
@@ -45,7 +45,12 @@ fun ChildScreen(
 }
 
 @Composable
-private fun ChildHome(load: Load<ChildOverview>, controller: ChildController) =
+private fun ChildHome(
+    load: Load<ChildOverview>,
+    controller: ChildController,
+    form: FormStatus,
+    viewModel: AppViewModel,
+) =
     Page(stringResource(R.string.tab_home)) {
         val syncFailed by controller.syncFailed.collectAsStateWithLifecycle()
         LoadContent(load) { overview ->
@@ -63,6 +68,11 @@ private fun ChildHome(load: Load<ChildOverview>, controller: ChildController) =
                 if (syncFailed) ErrorNote(stringResource(R.string.sync_failed))
             }
             LoadContent(overview.usage) { TodayPanel(it, overview.policy) }
+        }
+        if (load is Load.AccessEnded) {
+            form.error?.let { ErrorNote(stringResource(it)) }
+            // No code is needed: the server confirms that this phone is already unlinked.
+            WideButton(stringResource(R.string.pair_again), busy = form.busy) { viewModel.reset("") }
         }
         SectionTitle(stringResource(R.string.sharing_inactive))
         Note(stringResource(R.string.not_available_child))

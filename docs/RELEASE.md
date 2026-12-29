@@ -14,4 +14,4 @@ Each CI run creates a new debug key, so a newer debug APK may not install over a
 - [ ] Target API re-checked against current Google Play rules
 - [x] A licence chosen for this public repository (Apache 2.0 with `NOTICE`)
 
-Nothing is deployed, published or signed without the owner's approval. Firebase Cloud Functions need the paid Blaze plan, and a TURN server for Phase 4 has bandwidth costs. Check both prices before activation.
+Nothing is deployed, published or signed without the owner's approval. The server uses free plans ([BACKEND_SETUP.md](BACKEND_SETUP.md)). A TURN server for Phase 4 has bandwidth costs; check the price before activation.

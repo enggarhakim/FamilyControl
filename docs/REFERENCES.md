@@ -16,6 +16,12 @@ Checked on 2026-12-29. No third-party project code was copied. Repository source
 - [isMonitoringTool](https://support.google.com/googleplay/android-developer/answer/12955211): monitoring apps must declare it; parental apps use `child_monitoring`.
 - [AGP 9.6 notes](https://developer.android.com/build/releases/agp-9-6-0-release-notes): API 37 is the highest supported level.
 
+## Server facts used
+
+- [Firestore REST](https://firebase.google.com/docs/firestore/reference/rest): transactions, `batchGet` and preconditions.
+- [Custom tokens](https://firebase.google.com/docs/auth/admin/create-custom-tokens): RS256, valid for at most one hour.
+- [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/): free plan quotas.
+
 ## Bundled assets
 
 Icon paths in `AppIcons.kt` come from Google Material Icons, Apache-2.0.

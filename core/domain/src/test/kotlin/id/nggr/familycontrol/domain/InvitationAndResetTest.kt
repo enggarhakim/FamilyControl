@@ -61,23 +61,23 @@ class InvitationAndResetTest {
     }
 
     private class FakeGateway(
-        val authorized: Boolean = true,
-        val revokeOk: Boolean = true,
+        val revokeResult: RevokeResult = RevokeResult.REVOKED,
         val clearOk: Boolean = true,
     ) : ResetGateway {
         val calls = mutableListOf<String>()
 
-        private fun step(name: String, ok: Boolean): Result<Unit> {
-            calls += name
-            return if (ok) Result.success(Unit) else Result.failure(IllegalStateException(name))
+        override suspend fun revoke(
+            session: SessionState.Active,
+            approvalCode: String,
+        ): RevokeResult {
+            calls += "revoke $approvalCode"
+            return revokeResult
         }
 
-        override suspend fun isAuthorized(session: SessionState.Active, approvalCode: String) =
-            authorized
-
-        override suspend fun revoke(session: SessionState.Active) = step("revoke", revokeOk)
-
-        override suspend fun clearRoleData(session: SessionState.Active) = step("clear", clearOk)
+        override suspend fun clearRoleData(session: SessionState.Active): Result<Unit> {
+            calls += "clear"
+            return if (clearOk) Result.success(Unit) else Result.failure(IllegalStateException())
+        }
     }
 
     private val active = SessionState.Active(Role.CHILD, DeviceBinding("f", "p", "n"))
@@ -90,15 +90,15 @@ class InvitationAndResetTest {
         val store = FakeStore(active)
         val gateway = FakeGateway()
         assertEquals(ResetResult.DONE, reset(gateway, store))
-        assertEquals(listOf("revoke", "clear"), gateway.calls)
+        assertEquals(listOf("revoke code", "clear"), gateway.calls)
         assertEquals(SessionState.ChoosingRole, store.state.value)
     }
 
     @Test
     fun `any failed step keeps the enrollment`() {
         val cases = mapOf(
-            FakeGateway(authorized = false) to ResetResult.NOT_AUTHORIZED,
-            FakeGateway(revokeOk = false) to ResetResult.REVOKE_FAILED,
+            FakeGateway(RevokeResult.NOT_AUTHORIZED) to ResetResult.NOT_AUTHORIZED,
+            FakeGateway(RevokeResult.FAILED) to ResetResult.REVOKE_FAILED,
             FakeGateway(clearOk = false) to ResetResult.CLEAR_FAILED,
         )
         for ((gateway, expected) in cases) {
@@ -109,9 +109,9 @@ class InvitationAndResetTest {
     }
 
     @Test
-    fun `unauthorized reset touches nothing`() {
-        val gateway = FakeGateway(authorized = false)
+    fun `unauthorized reset clears nothing`() {
+        val gateway = FakeGateway(RevokeResult.NOT_AUTHORIZED)
         reset(gateway, FakeStore(active))
-        assertEquals(emptyList<String>(), gateway.calls)
+        assertEquals(listOf("revoke code"), gateway.calls)
     }
 }
