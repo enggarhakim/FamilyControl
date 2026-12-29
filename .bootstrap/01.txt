@@ -1,0 +1,504 @@
+=== FILE .gitignore
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+node_modules/
+*.log
+# Secrets and environment files must never be committed
+google-services.json
+service-account*.json
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+=== FILE settings.gradle.kts
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "FamilyControl"
+include(":app", ":core:domain")
+=== FILE build.gradle.kts
+plugins {
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.jvm) apply false
+}
+=== FILE gradle.properties
+org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+org.gradle.parallel=true
+org.gradle.caching=true
+kotlin.code.style=official
+=== FILE gradle/libs.versions.toml
+[versions]
+agp = "9.5.3"
+kotlin = "2.4.21"
+composeBom = "2026.12.00"
+coreKtx = "1.19.1"
+activity = "1.13.0"
+lifecycle = "2.11.1"
+datastore = "1.3.0"
+coroutines = "1.11.0"
+junit = "4.13.2"
+robolectric = "4.18.1"
+
+[libraries]
+core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+=== FILE core/domain/build.gradle.kts
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions { jvmTarget = JvmTarget.JVM_17 }
+}
+
+dependencies {
+    api(libs.coroutines.core)
+    testImplementation(libs.junit)
+}
+=== FILE app/build.gradle.kts
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace = "id.nggr.familycontrol"
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+
+    defaultConfig {
+        applicationId = "id.nggr.familycontrol"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    // Flavors select the environment only. Never add a flavor per role: both roles share one APK.
+    flavorDimensions += "environment"
+    productFlavors {
+        create("demo") {
+            dimension = "environment"
+            versionNameSuffix = "-demo"
+        }
+        create("prod") { dimension = "environment" }
+    }
+
+    buildFeatures { compose = true }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.maxHeapSize = "2g"
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                it.systemProperty(
+                    "screenshotDir",
+                    providers.gradleProperty("screenshotDir").getOrElse(""),
+                )
+            }
+        }
+    }
+}
+
+androidComponents {
+    // Fake data must never reach a release artifact.
+    beforeVariants(
+        selector().withBuildType("release").withFlavor("environment" to "demo"),
+    ) { it.enable = false }
+}
+
+dependencies {
+    implementation(project(":core:domain"))
+    implementation(libs.core.ktx)
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.datastore.preferences)
+    implementation(libs.coroutines.android)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
+}
+=== FILE app/src/main/AndroidManifest.xml
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phase 1 requests no permissions and declares no services. ManifestPrivacyTest enforces it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Declares this openly as a parental monitoring app. Google Play documents the flag at
+         manifest level; the copy inside application is readable through PackageManager. -->
+    <meta-data
+        android:name="isMonitoringTool"
+        android:value="child_monitoring" />
+
+    <application
+        android:name=".FamilyApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.FamilyGuard">
+
+        <meta-data
+            android:name="isMonitoringTool"
+            android:value="child_monitoring" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+=== FILE app/src/main/res/xml/data_extraction_rules.xml
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </device-transfer>
+</data-extraction-rules>
+=== FILE app/src/main/res/values/themes.xml
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_navy">#14305C</color>
+    <style name="Theme.FamilyGuard" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
+=== FILE app/src/main/res/mipmap-anydpi/ic_launcher.xml
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/brand_navy" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
+=== FILE app/src/main/res/drawable/ic_launcher_foreground.xml
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,28L76,37V53C76,66 67,77 54,81C41,77 32,66 32,53V37ZM46,48a5.5,5.5 0,1 0,11 0a5.5,5.5 0,1 0,-11 0ZM40,66c0,-6 5,-9 11.500,-9s11.500,3 11.500,9ZM60.500,51a4,4 0,1 0,8 0a4,4 0,1 0,-8 0Z" />
+</vector>
+=== FILE app/src/main/res/values/strings.xml
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Default language is Indonesian. Add values-en/strings.xml to provide English. -->
+<resources>
+    <string name="app_name">Family Guard</string>
+    <string name="back">Kembali</string>
+    <string name="cancel">Batal</string>
+    <string name="role_parent">Orang Tua</string>
+    <string name="role_child">Anak</string>
+
+    <string name="demo_banner">Mode demo. Semua data di sini hanya contoh.</string>
+    <string name="demo_change">Ubah keadaan</string>
+    <string name="demo_title">Keadaan contoh</string>
+    <string name="demo_normal">Data lengkap</string>
+    <string name="demo_loading">Sedang memuat</string>
+    <string name="demo_empty">Belum ada data</string>
+    <string name="demo_permission">Izin penggunaan ditolak</string>
+    <string name="demo_offline">Tidak ada koneksi</string>
+    <string name="demo_failed">Gagal memuat</string>
+
+    <string name="welcome_title">HP ini dipakai siapa?</string>
+    <string name="welcome_body">Pasang Family Guard di HP orang tua dan HP anak, lalu pilih peran yang sesuai di masing-masing HP.</string>
+    <string name="pick_parent">Saya Orang Tua</string>
+    <string name="pick_parent_body">Melihat ringkasan pemakaian HP anak dan mengatur jadwal.</string>
+    <string name="pick_child">Saya Anak</string>
+    <string name="pick_child_body">Terhubung dengan orang tua dan melihat aturan yang berlaku.</string>
+    <string name="welcome_note">Memilih peran belum memberi akses apa pun. Akses baru terbuka setelah masuk atau terhubung.</string>
+
+    <string name="disclosure_parent_title">Sebelum mulai mendampingi</string>
+    <string name="disclosure_parent_body">Family Guard bekerja terbuka. Anak selalu tahu aplikasi ini terpasang dan data apa yang Anda lihat.</string>
+    <string name="disclosure_child_title">Apa yang dilihat orang tuamu?</string>
+    <string name="disclosure_child_body">Baca bersama orang tuamu, ya. Kamu boleh bertanya kalau ada yang belum jelas.</string>
+    <string name="collected_title">Yang dibagikan ke orang tua</string>
+    <string name="collected_usage">Nama aplikasi dan lama pemakaiannya per hari</string>
+    <string name="collected_battery">Persentase baterai</string>
+    <string name="collected_sync">Waktu terakhir data dikirim</string>
+    <string name="not_collected_title">Yang tidak pernah diambil</string>
+    <string name="not_messages">Isi pesan, kontak, dan kata sandi</string>
+    <string name="not_media">Foto, video, kamera, dan mikrofon</string>
+    <string name="not_location">Lokasi dan halaman web yang dibuka</string>
+    <string name="not_screen">Rekaman atau tangkapan layar</string>
+    <string name="agree_parent">Saya orang tua atau wali anak ini dan sudah menjelaskannya kepada anak.</string>
+    <string name="agree_child">Aku sudah membaca ini bersama orang tuaku.</string>
+    <string name="continue_action">Lanjut</string>
+
+    <string name="signin_title">Masuk sebagai orang tua</string>
+    <string name="signin_body">Akun orang tua dipakai untuk menghubungkan HP anak dan menjaga data keluarga tetap terpisah.</string>
+    <string name="signin_demo">Masuk dengan akun demo</string>
+    <string name="unconfigured">Versi ini belum tersambung ke layanan akun, jadi belum bisa dipakai masuk atau menghubungkan HP.</string>
+    <string name="pair_title">Hubungkan dengan orang tua</string>
+    <string name="pair_body">Minta orang tuamu membuka Family Guard dan menunjukkan kode 6 angka.</string>
+    <string name="pair_code">Kode undangan</string>
+    <string name="pair_check">Periksa kode</string>
+    <string name="pair_demo_hint">Kode demo: %1$s</string>
+    <string name="pair_found">Kode ini dari %1$s</string>
+    <string name="pair_found_body">Pastikan ini benar orang tuamu. Setelah terhubung, ringkasan pemakaian HP ini bisa dilihat olehnya.</string>
+    <string name="pair_accept">Ya, hubungkan</string>
+    <string name="pair_reject">Bukan orang tuaku</string>
+    <string name="pair_invalid">Kode tidak cocok atau sudah dipakai. Minta kode baru.</string>
+    <string name="pair_expired">Kode sudah kedaluwarsa. Minta kode baru.</string>
+    <string name="pair_locked">Terlalu banyak percobaan. Tunggu 15 menit, lalu coba lagi.</string>
+    <string name="enroll_failed">Belum berhasil tersambung. Coba lagi.</string>
+
+    <string name="tab_home">Beranda</string>
+    <string name="tab_activity">Aktivitas</string>
+    <string name="tab_rules">Aturan</string>
+    <string name="tab_settings">Pengaturan</string>
+    <string name="tab_privacy">Privasi</string>
+
+    <string name="used_today">Pemakaian hari ini</string>
+    <string name="of_limit">dari batas %1$s</string>
+    <string name="no_limit">Tanpa batas harian</string>
+    <string name="no_data_today">Belum ada data hari ini</string>
+    <string name="battery">Baterai</string>
+    <string name="unknown">Belum diketahui</string>
+    <string name="last_updated">Data terakhir diperbarui</string>
+    <string name="freshness_delayed">Pengiriman data tertunda. Ini belum tentu berarti HP mati atau tidak tersambung.</string>
+    <string name="next_bedtime">Waktu istirahat</string>
+    <string name="none_set">Belum diatur</string>
+    <string name="not_available_title">Belum ada di versi ini</string>
+    <string name="not_available_parent">Lihat layar dan bantuan jarak jauh belum tersedia. Keduanya nanti hanya berjalan setelah anak menyetujui di HP-nya.</string>
+    <string name="not_available_child">Berbagi layar dan minta bantuan belum tersedia. Nanti kamu yang memutuskan setiap kali ada permintaan.</string>
+
+    <string name="seven_days">7 hari terakhir</string>
+    <string name="daily_average">Rata-rata %1$s per hari</string>
+    <string name="missing_days">Tanda garis berarti tidak ada data yang diterima pada hari itu.</string>
+    <string name="per_app">Per aplikasi, 7 hari</string>
+    <string name="estimate_note">Angka ini perkiraan dari catatan sistem Android.</string>
+    <string name="day_value">%1$s, %2$s</string>
+    <string name="no_data">tidak ada data</string>
+
+    <string name="daily_limit">Batas harian</string>
+    <string name="bedtime">Waktu istirahat malam</string>
+    <string name="bedtime_start">Mulai</string>
+    <string name="bedtime_end">Selesai</string>
+    <string name="decrease">Kurangi %1$s</string>
+    <string name="increase">Tambah %1$s</string>
+    <string name="save_rules">Simpan aturan</string>
+    <string name="rules_saved">Aturan tersimpan</string>
+    <string name="rules_failed">Aturan belum tersimpan. Coba lagi.</string>
+    <string name="rules_advisory_parent">Aturan ini tampil sebagai pengingat di HP anak. Family Guard tidak memblokir aplikasi.</string>
+    <string name="rules_advisory_child">Aturan ini pengingat. Aplikasi lain dan panggilan darurat tetap bisa dipakai.</string>
+    <string name="rules_for">Untuk HP %1$s</string>
+    <string name="remaining">Sisa %1$s hari ini</string>
+    <string name="limit_reached">Batas hari ini sudah tercapai. Yuk, istirahat dulu.</string>
+    <string name="bedtime_now">Sekarang waktu istirahat.</string>
+    <string name="range">%1$s sampai %2$s</string>
+
+    <string name="active_role">Peran HP ini</string>
+    <string name="account">Akun</string>
+    <string name="pair_device">Hubungkan HP anak</string>
+    <string name="pair_device_body">Buka Family Guard di HP anak, pilih Saya Anak, lalu masukkan kode ini.</string>
+    <string name="create_code">Buat kode undangan</string>
+    <string name="code_valid_until">Berlaku sampai %1$s dan hanya bisa dipakai sekali.</string>
+    <string name="code_demo_note">Mode demo tidak menghubungkan dua HP sungguhan. Kode ini hanya untuk mencoba alurnya di HP anak.</string>
+    <string name="privacy_title">Privasi dan data</string>
+    <string name="retention">Ringkasan pemakaian dirancang untuk dihapus otomatis setelah 30 hari.</string>
+    <string name="phase_note">Versi ini belum membaca data pemakaian HP dan belum mengirim apa pun ke internet.</string>
+    <string name="audit_title">Riwayat kejadian</string>
+    <string name="audit_paired">HP dihubungkan</string>
+    <string name="audit_policy">Aturan diubah</string>
+    <string name="audit_requested">Permintaan lihat layar</string>
+    <string name="audit_declined">Berbagi layar tidak disetujui</string>
+    <string name="audit_row">%1$s, %2$s</string>
+
+    <string name="reset_open">Lepas tautan dan ganti peran</string>
+    <string name="reset_title">Lepas tautan HP ini</string>
+    <string name="reset_parent_body">Anda akan keluar, akses HP ini dicabut, dan data keluarga di HP ini dihapus. Untuk memakai peran lain, HP harus didaftarkan ulang.</string>
+    <string name="reset_child_body">Setelah dilepas, HP ini berhenti berbagi data dengan orang tuamu. Orang tuamu perlu memberikan kode persetujuan.</string>
+    <string name="approval_code">Kode persetujuan orang tua</string>
+    <string name="reset_action">Lepas tautan</string>
+    <string name="reset_demo_hint">Kode persetujuan demo: %1$s</string>
+    <string name="reset_unauthorized">Kode persetujuan tidak cocok.</string>
+    <string name="reset_revoke_failed">Akses belum bisa dicabut, jadi HP ini masih terhubung. Periksa koneksi, lalu coba lagi.</string>
+    <string name="reset_clear_failed">Akses sudah dicabut, tetapi data di HP ini belum terhapus. Coba lagi.</string>
+
+    <string name="monitoring_on">Family Guard aktif di HP ini</string>
+    <string name="guardian_sees">%1$s bisa melihat ringkasan pemakaianmu.</string>
+    <string name="sync_now">Kirim data sekarang</string>
+    <string name="sync_failed">Data belum terkirim. Coba lagi saat ada koneksi.</string>
+    <string name="linked_guardian">Terhubung dengan</string>
+    <string name="sharing_inactive">Berbagi layar tidak aktif</string>
+
+    <string name="state_loading">Memuat data</string>
+    <string name="state_empty_title">Belum ada data</string>
+    <string name="state_empty_body">Data akan muncul setelah HP anak terhubung dan mengirim ringkasan pertama.</string>
+    <string name="state_permission_title">Izin akses penggunaan belum diberikan</string>
+    <string name="state_permission_body">Tanpa izin ini, Family Guard tidak bisa membaca lama pemakaian aplikasi. Tidak ada angka yang ditampilkan karena memang tidak ada datanya.</string>
+    <string name="state_offline_title">Tidak ada koneksi</string>
+    <string name="state_offline_cached">Menampilkan data terakhir yang tersimpan di HP ini.</string>
+    <string name="state_offline_body">Sambungkan HP ini ke internet, lalu buka lagi halaman ini.</string>
+    <string name="state_failed_title">Data gagal dimuat</string>
+    <string name="state_failed_body">Data Anda tidak berubah. Coba lagi sebentar lagi.</string>
+
+    <string name="time_now">Baru saja</string>
+    <string name="time_minutes">%1$d menit lalu</string>
+    <string name="time_hours">%1$d jam lalu</string>
+    <string name="duration_minutes">%1$d mnt</string>
+    <string name="duration_hours">%1$d jam</string>
+    <string name="duration_both">%1$d jam %2$d mnt</string>
+    <string name="percent">%1$d%%</string>
+</resources>
+=== FILE backend/firestore.rules
+rules_version = '2';
+
+// Phase 1: nothing is open. Phase 2 adds narrow, tested rules per path. Keep this default.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+=== FILE backend/firebase.json
+{
+  "firestore": { "rules": "firestore.rules" },
+  "emulators": {
+    "firestore": { "host": "127.0.0.1", "port": 8080 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  }
+}
+=== FILE backend/package.json
+{
+  "name": "family-guard-backend",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-family-guard \"node --test tests/*.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.5.1",
+    "firebase-tools": "16.0.1"
+  }
+}
+=== FILE backend/tests/rules.test.js
+import { readFileSync } from 'node:fs';
+import { after, before, test } from 'node:test';
+import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+
+const paths = [
+  'families/a',
+  'families/a/members/guardian-a',
+  'families/a/devices/child-a',
+  'families/a/devices/child-a/usageDays/2026-12-29',
+  'families/a/devices/child-a/policies/current',
+  'families/a/auditEvents/1',
+];
+
+let env;
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-family-guard',
+    firestore: {
+      host: '127.0.0.1',
+      port: 8080,
+      rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8'),
+    },
+  });
+  // Documents exist, so a failed read is caused by the rules and not by missing data.
+  await env.withSecurityRulesDisabled(async (context) => {
+    for (const path of paths) await setDoc(doc(context.firestore(), path), { ok: true });
+  });
+});
+
+after(() => env?.cleanup());
+
+const clients = {
+  anonymous: () => env.unauthenticatedContext(),
+  'own guardian': () => env.authenticatedContext('guardian-a'),
+  'other guardian': () => env.authenticatedContext('guardian-b'),
+  'self-declared admin': () => env.authenticatedContext('x', { role: 'PARENT', admin: true }),
+};
+
+for (const [name, open] of Object.entries(clients)) {
+  test(`${name} cannot read or write anything`, async () => {
+    const db = open().firestore();
+    for (const path of paths) {
+      await assertFails(getDoc(doc(db, path)));
+      await assertFails(setDoc(doc(db, path), { role: 'PARENT' }));
+    }
+  });
+}
