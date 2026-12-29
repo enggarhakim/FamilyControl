@@ -1,0 +1,45 @@
+# Family Guard
+
+Open, consent-based family supervision for Android. One APK contains both roles: **Orang Tua** (parent) and **Anak** (child). The role is chosen on first launch and access is only granted by enrollment.
+
+**Current state: Phase 1, demo only.** The app shows labelled sample data. It requests no Android permissions, reads no usage data and sends nothing to the internet. See [docs/STATUS.md](docs/STATUS.md).
+
+![Demo screens](docs/screenshots/overview.png)
+
+| | |
+|---|---|
+| Application ID | `id.nggr.familycontrol` |
+| Android | 8.0 (API 26) and newer, target API 36 |
+| Stack | Kotlin, Jetpack Compose, Material 3, coroutines, DataStore |
+
+## Get the APK
+
+Every push to `main` builds it. Open **Actions > CI > latest run > Artifacts** (sign in to GitHub first) and download `family-guard-debug-apk`. The ZIP contains `app-demo-debug.apk`.
+
+## Try it on two phones
+
+1. Copy the same `app-demo-debug.apk` to both phones and install it. Android asks you to allow installs from that source.
+2. Phone 1: choose **Saya Orang Tua**, accept the disclosure, then **Masuk dengan akun demo**.
+3. Phone 2: choose **Saya Anak**, accept the disclosure, then enter the demo code `482913`. Use `111111` to see an expired code.
+4. **Ubah keadaan** in the yellow banner switches between complete, loading, empty, denied, offline and failed states.
+5. To change role, use **Lepas tautan dan ganti peran**. A child phone needs the approval code, `246810` in the demo.
+
+The two phones are not connected to each other in the demo. That starts in Phase 2.
+
+## Build locally
+
+Needs JDK 17 or newer (CI uses 21) and the Android SDK. Android Studio installs both. On Windows use `gradlew.bat`.
+
+```bash
+./gradlew :app:assembleDemoDebug        # app/build/outputs/apk/demo/debug/app-demo-debug.apk
+./gradlew :core:domain:test             # pure rules
+./gradlew :app:testDemoDebugUnitTest    # UI flows and manifest check, no phone needed
+./gradlew :app:lintDemoDebug
+cd backend && npm ci && npm test        # Firestore rules, needs Node 24 and Java 25
+```
+
+`demo` and `prod` are environments, not roles. `prod` has no backend yet and refuses to enroll.
+
+## Documentation
+
+[Plan](docs/IMPLEMENTATION_PLAN.md) · [Status](docs/STATUS.md) · [Decisions](docs/DECISIONS.md) · [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Release](docs/RELEASE.md) · [References](docs/REFERENCES.md)
