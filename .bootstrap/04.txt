@@ -1,0 +1,972 @@
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/ui/FamilyGuardApp.kt
+package id.nggr.familycontrol.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role as SemanticsRole
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nggr.familycontrol.AppUi
+import id.nggr.familycontrol.AppViewModel
+import id.nggr.familycontrol.ChildController
+import id.nggr.familycontrol.DemoControls
+import id.nggr.familycontrol.DemoScenario
+import id.nggr.familycontrol.ParentController
+import id.nggr.familycontrol.R
+import id.nggr.familycontrol.domain.Destination
+import id.nggr.familycontrol.domain.NavStack
+import id.nggr.familycontrol.domain.Role
+import id.nggr.familycontrol.domain.SessionEvent
+import id.nggr.familycontrol.domain.SessionState
+
+@Composable
+fun FamilyGuardApp(viewModel: AppViewModel) {
+    val ui by viewModel.ui.collectAsStateWithLifecycle()
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.safeDrawingPadding()) {
+            viewModel.demo?.let { DemoBanner(it) }
+            Box(Modifier.weight(1f)) { SessionContent(ui, viewModel) }
+        }
+    }
+}
+
+@Composable
+private fun SessionContent(ui: AppUi, viewModel: AppViewModel) {
+    val toPicker = { viewModel.send(SessionEvent.BackToRolePicker) }
+    when (val session = ui.session) {
+        null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        SessionState.ChoosingRole ->
+            RolePickerScreen { viewModel.send(SessionEvent.PickRole(it)) }
+        is SessionState.Onboarding -> {
+            BackHandler(onBack = toPicker)
+            DisclosureScreen(
+                session.role,
+                onAccept = { viewModel.send(SessionEvent.AcceptDisclosure) },
+                onBack = toPicker,
+            )
+        }
+        is SessionState.Enrolling -> {
+            BackHandler(onBack = toPicker)
+            when (session.role) {
+                Role.PARENT -> GuardianSignInScreen(viewModel, ui.form)
+                Role.CHILD -> ChildPairingScreen(viewModel, ui.form)
+            }
+        }
+        is SessionState.Active -> ActiveContent(session, ui, viewModel)
+    }
+}
+
+@Composable
+private fun ActiveContent(session: SessionState.Active, ui: AppUi, viewModel: AppViewModel) {
+    val nav = ui.nav ?: return
+    val controller = ui.controller
+    BackHandler(nav.canGoBack, viewModel::back)
+    NavigationFrame(session.role, nav, viewModel::open) {
+        // Remember scroll position and form input per screen.
+        val holder = rememberSaveableStateHolder()
+        holder.SaveableStateProvider(nav.current.name) {
+            when (controller) {
+                is ParentController -> ParentScreen(nav.current, session, controller, ui.form, viewModel)
+                is ChildController -> ChildScreen(nav.current, session, controller, ui.form, viewModel)
+                null -> Page(stringResource(R.string.app_name)) {
+                    Panel { Text(stringResource(R.string.unconfigured)) }
+                }
+            }
+        }
+    }
+}
+
+private val Destination.tab: Pair<ImageVector, Int>
+    get() = when (this) {
+        Destination.PARENT_ACTIVITY -> AppIcons.Chart to R.string.tab_activity
+        Destination.PARENT_RULES, Destination.CHILD_RULES -> AppIcons.Clock to R.string.tab_rules
+        Destination.PARENT_SETTINGS -> AppIcons.Tune to R.string.tab_settings
+        Destination.CHILD_PRIVACY -> AppIcons.Shield to R.string.tab_privacy
+        else -> AppIcons.Home to R.string.tab_home
+    }
+
+/** Bottom bar on phones, side rail on wide screens. */
+@Composable
+private fun NavigationFrame(
+    role: Role,
+    nav: NavStack,
+    onOpen: (Destination) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val tabs = Destination.tabsOf(role)
+    val selected = nav.entries.last { it.isTab }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth >= 600.dp) {
+            Row {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    for (tab in tabs) key(tab) {
+                        val (icon, label) = tab.tab
+                        NavigationRailItem(
+                            selected = tab == selected,
+                            onClick = { onOpen(tab) },
+                            icon = { Icon(icon, null) },
+                            label = { Text(stringResource(label)) },
+                        )
+                    }
+                }
+                Box(Modifier.weight(1f)) { content() }
+            }
+        } else {
+            Column {
+                Box(Modifier.weight(1f)) { content() }
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    for (tab in tabs) key(tab) {
+                        val (icon, label) = tab.tab
+                        NavigationBarItem(
+                            selected = tab == selected,
+                            onClick = { onOpen(tab) },
+                            icon = { Icon(icon, null) },
+                            label = { Text(stringResource(label), maxLines = 1) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val DemoScenario.label: Int
+    get() = when (this) {
+        DemoScenario.NORMAL -> R.string.demo_normal
+        DemoScenario.LOADING -> R.string.demo_loading
+        DemoScenario.EMPTY -> R.string.demo_empty
+        DemoScenario.PERMISSION_MISSING -> R.string.demo_permission
+        DemoScenario.OFFLINE -> R.string.demo_offline
+        DemoScenario.FAILED -> R.string.demo_failed
+    }
+
+/** Always visible in demo builds so sample data cannot be mistaken for a real child's data. */
+@Composable
+private fun DemoBanner(demo: DemoControls) {
+    var open by remember { mutableStateOf(false) }
+    val current by demo.scenario.collectAsStateWithLifecycle()
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.demo_banner),
+                Modifier.weight(1f).padding(vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = { open = true }) { Text(stringResource(R.string.demo_change)) }
+        }
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(onClick = { open = false }) { Text(stringResource(R.string.cancel)) }
+            },
+            title = { Text(stringResource(R.string.demo_title)) },
+            text = {
+                Column {
+                    for (scenario in DemoScenario.entries) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                                selected = scenario == current,
+                                role = SemanticsRole.RadioButton,
+                            ) {
+                                demo.select(scenario)
+                                open = false
+                            },
+                            Arrangement.spacedBy(12.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            RadioButton(scenario == current, onClick = null)
+                            Text(stringResource(scenario.label))
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/ui/SharedScreens.kt
+package id.nggr.familycontrol.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nggr.familycontrol.AppViewModel
+import id.nggr.familycontrol.FormStatus
+import id.nggr.familycontrol.R
+import id.nggr.familycontrol.RoleController
+import id.nggr.familycontrol.domain.AuditType
+import id.nggr.familycontrol.domain.InvitationLedger
+import id.nggr.familycontrol.domain.Role
+
+@Composable
+fun AuditScreen(controller: RoleController, onBack: () -> Unit) {
+    val events by controller.audit.collectAsStateWithLifecycle()
+    Page(stringResource(R.string.audit_title), onBack = onBack) {
+        LoadContent(events) { list ->
+            Panel {
+                list.forEachIndexed { index, event ->
+                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(stringResource(event.type.label), style = MaterialTheme.typography.bodyLarge)
+                        Note(
+                            stringResource(
+                                R.string.audit_row,
+                                event.actor,
+                                event.at.dateTimeLabel(controller.clock),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val AuditType.label: Int
+    get() = when (this) {
+        AuditType.DEVICE_PAIRED -> R.string.audit_paired
+        AuditType.POLICY_CHANGED -> R.string.audit_policy
+        AuditType.SHARING_REQUESTED -> R.string.audit_requested
+        AuditType.SHARING_DECLINED -> R.string.audit_declined
+    }
+
+/** The only screen that can leave a role. */
+@Composable
+fun ResetScreen(role: Role, form: FormStatus, viewModel: AppViewModel) {
+    var code by rememberSaveable { mutableStateOf("") }
+    val isChild = role == Role.CHILD
+    Page(
+        stringResource(R.string.reset_title),
+        stringResource(if (isChild) R.string.reset_child_body else R.string.reset_parent_body),
+        viewModel::back,
+    ) {
+        if (isChild) {
+            CodeField(code, stringResource(R.string.approval_code)) { code = it }
+            viewModel.demo?.let { Note(stringResource(R.string.reset_demo_hint, it.approvalCode)) }
+        }
+        form.error?.let { ErrorNote(stringResource(it)) }
+        WideButton(
+            stringResource(R.string.reset_action),
+            !isChild || InvitationLedger.isWellFormed(code),
+            form.busy,
+        ) { viewModel.reset(code) }
+    }
+}
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/ui/ParentScreens.kt
+package id.nggr.familycontrol.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role as SemanticsRole
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nggr.familycontrol.AppViewModel
+import id.nggr.familycontrol.FormStatus
+import id.nggr.familycontrol.ParentController
+import id.nggr.familycontrol.R
+import id.nggr.familycontrol.domain.BedtimeWindow
+import id.nggr.familycontrol.domain.Destination
+import id.nggr.familycontrol.domain.DeviceOverview
+import id.nggr.familycontrol.domain.FamilyPolicy
+import id.nggr.familycontrol.domain.Freshness
+import id.nggr.familycontrol.domain.Load
+import id.nggr.familycontrol.domain.Role
+import id.nggr.familycontrol.domain.SessionState
+import java.time.Duration
+import java.time.LocalTime
+import kotlinx.coroutines.launch
+
+@Composable
+fun ParentScreen(
+    destination: Destination,
+    session: SessionState.Active,
+    controller: ParentController,
+    form: FormStatus,
+    viewModel: AppViewModel,
+) {
+    when (destination) {
+        Destination.PARENT_HOME -> ParentHome(controller)
+        Destination.PARENT_ACTIVITY -> ParentActivity(controller)
+        Destination.PARENT_RULES -> ParentRules(controller)
+        Destination.PARENT_SETTINGS -> ParentSettings(session, viewModel)
+        Destination.PARENT_PAIRING -> ParentPairing(controller, viewModel)
+        Destination.PARENT_PRIVACY -> Page(
+            stringResource(R.string.privacy_title),
+            stringResource(R.string.phase_note),
+            viewModel::back,
+        ) {
+            DataDisclosure()
+            Note(stringResource(R.string.retention))
+        }
+        Destination.PARENT_AUDIT -> AuditScreen(controller, viewModel::back)
+        Destination.PARENT_RESET -> ResetScreen(Role.PARENT, form, viewModel)
+        // Child destinations are unreachable here: AccessGuard rejects them.
+        else -> Unit
+    }
+}
+
+/** Loads devices, offers the child switcher and shows [content] for the selected child. */
+@Composable
+private fun SelectedDevice(
+    controller: ParentController,
+    content: @Composable (DeviceOverview) -> Unit,
+) {
+    val devices by controller.devices.collectAsStateWithLifecycle()
+    val selectedId by controller.selectedDevice.collectAsStateWithLifecycle()
+    LoadContent(devices) { list ->
+        val selected = list.find { it.status.id == selectedId } ?: list.firstOrNull()
+        if (selected == null) {
+            LoadContent<Unit>(Load.Empty) {}
+            return@LoadContent
+        }
+        if (list.size > 1) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (device in list) {
+                    FilterChip(
+                        selected = device == selected,
+                        onClick = { controller.select(device.status.id) },
+                        label = { Text(device.status.childName) },
+                    )
+                }
+            }
+        }
+        // Never carry one child's rules or edits over to another.
+        key(selected.status.id) { content(selected) }
+    }
+}
+
+@Composable
+private fun ParentHome(controller: ParentController) = Page(stringResource(R.string.tab_home)) {
+    SelectedDevice(controller) { device ->
+        val status = device.status
+        val policy by remember(status.id) { controller.policy(status.id) }
+            .collectAsStateWithLifecycle(FamilyPolicy(0, null, null))
+        LoadContent(device.usage) { TodayPanel(it, policy) }
+        Panel {
+            FactRow(
+                stringResource(R.string.last_updated),
+                relativeTime(status.lastSync, controller.clock),
+            )
+            FactRow(
+                stringResource(R.string.battery),
+                status.batteryPercent?.let { stringResource(R.string.percent, it) }
+                    ?: stringResource(R.string.unknown),
+            )
+            FactRow(stringResource(R.string.next_bedtime), policy.bedtime.label())
+            if (Freshness.of(status.lastSync, controller.clock.instant()) != Freshness.RECENT) {
+                Note(stringResource(R.string.freshness_delayed))
+            }
+        }
+    }
+    NotAvailable(R.string.not_available_parent)
+}
+
+@Composable
+fun NotAvailable(body: Int) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    SectionTitle(stringResource(R.string.not_available_title))
+    Note(stringResource(body))
+}
+
+@Composable
+fun BedtimeWindow?.label(): String =
+    if (this == null) {
+        stringResource(R.string.none_set)
+    } else {
+        stringResource(R.string.range, start.label(), end.label())
+    }
+
+@Composable
+private fun ParentActivity(controller: ParentController) = Page(stringResource(R.string.tab_activity)) {
+    SelectedDevice(controller) { device ->
+        LoadContent(device.usage) { report ->
+            Panel {
+                SectionTitle(stringResource(R.string.seven_days))
+                report.dailyAverage?.let { Note(stringResource(R.string.daily_average, it.label())) }
+                WeekChart(report)
+                if (report.days.any { it.usage == null }) Note(stringResource(R.string.missing_days))
+            }
+            Panel {
+                SectionTitle(stringResource(R.string.per_app))
+                for (app in report.byApp) FactRow(app.displayName, app.foreground.label())
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Note(stringResource(R.string.estimate_note))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParentRules(controller: ParentController) = Page(stringResource(R.string.tab_rules)) {
+    SelectedDevice(controller) { device ->
+        val id = device.status.id
+        val saved by remember(id) { controller.policy(id) }.collectAsStateWithLifecycle(null)
+        Note(stringResource(R.string.rules_for, device.status.childName))
+        saved?.let { RulesEditor(id, it, controller) }
+    }
+}
+
+private val DefaultBedtime = BedtimeWindow(LocalTime.of(21, 0), LocalTime.of(5, 30))
+private const val BEDTIME_STEP_MINUTES = 30L
+
+@Composable
+private fun RulesEditor(deviceId: String, saved: FamilyPolicy, controller: ParentController) {
+    var draft by remember(deviceId, saved) { mutableStateOf(saved) }
+    // Survives the reload that follows a successful save.
+    var result by remember(deviceId) { mutableStateOf<Boolean?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val edit = { policy: FamilyPolicy ->
+        draft = policy
+        result = null
+    }
+
+    Panel {
+        val limit = draft.dailyLimit
+        ToggleRow(stringResource(R.string.daily_limit), limit != null) { on ->
+            edit(draft.copy(dailyLimit = if (on) Duration.ofHours(2) else null))
+        }
+        if (limit != null) {
+            Stepper(
+                stringResource(R.string.daily_limit),
+                limit.label(),
+                onDecrease = { edit(draft.copy(dailyLimit = limit - FamilyPolicy.LIMIT_STEP)) }
+                    .takeIf { limit > FamilyPolicy.MIN_LIMIT },
+                onIncrease = { edit(draft.copy(dailyLimit = limit + FamilyPolicy.LIMIT_STEP)) }
+                    .takeIf { limit < FamilyPolicy.MAX_LIMIT },
+            )
+        }
+    }
+    Panel {
+        val bedtime = draft.bedtime
+        ToggleRow(stringResource(R.string.bedtime), bedtime != null) { on ->
+            edit(draft.copy(bedtime = if (on) DefaultBedtime else null))
+        }
+        if (bedtime != null) {
+            TimeStepper(stringResource(R.string.bedtime_start), bedtime.start, bedtime.end) {
+                edit(draft.copy(bedtime = bedtime.copy(start = it)))
+            }
+            TimeStepper(stringResource(R.string.bedtime_end), bedtime.end, bedtime.start) {
+                edit(draft.copy(bedtime = bedtime.copy(end = it)))
+            }
+        }
+    }
+    Note(stringResource(R.string.rules_advisory_parent))
+    when (result) {
+        true -> Text(stringResource(R.string.rules_saved), color = MaterialTheme.colorScheme.primary)
+        false -> ErrorNote(stringResource(R.string.rules_failed))
+        null -> Unit
+    }
+    WideButton(stringResource(R.string.save_rules), draft != saved, saving) {
+        saving = true
+        scope.launch {
+            result = controller.savePolicy(deviceId, draft)
+            saving = false
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(checked, role = SemanticsRole.Switch, onValueChange = onChange),
+    Arrangement.SpaceBetween,
+    Alignment.CenterVertically,
+) {
+    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    Switch(checked, onCheckedChange = null)
+}
+
+/** A null callback disables that direction. */
+@Composable
+private fun Stepper(
+    name: String,
+    value: String,
+    onDecrease: (() -> Unit)?,
+    onIncrease: (() -> Unit)?,
+) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    FilledTonalIconButton({ onDecrease?.invoke() }, enabled = onDecrease != null) {
+        Icon(AppIcons.Minus, stringResource(R.string.decrease, name))
+    }
+    Text(
+        value,
+        Modifier.weight(1f),
+        style = MaterialTheme.typography.headlineSmall,
+        textAlign = TextAlign.Center,
+    )
+    FilledTonalIconButton({ onIncrease?.invoke() }, enabled = onIncrease != null) {
+        Icon(AppIcons.Plus, stringResource(R.string.increase, name))
+    }
+}
+
+/** Skips [other], because a bedtime cannot start and end at the same time. */
+@Composable
+private fun TimeStepper(
+    name: String,
+    value: LocalTime,
+    other: LocalTime,
+    onChange: (LocalTime) -> Unit,
+) {
+    fun step(minutes: Long): LocalTime {
+        val next = value.plusMinutes(minutes)
+        return if (next == other) next.plusMinutes(minutes) else next
+    }
+    Note(name)
+    Stepper(
+        name,
+        value.label(),
+        onDecrease = { onChange(step(-BEDTIME_STEP_MINUTES)) },
+        onIncrease = { onChange(step(BEDTIME_STEP_MINUTES)) },
+    )
+}
+
+@Composable
+private fun ParentSettings(session: SessionState.Active, viewModel: AppViewModel) =
+    Page(stringResource(R.string.tab_settings)) {
+        Panel {
+            FactRow(stringResource(R.string.active_role), stringResource(R.string.role_parent))
+            FactRow(stringResource(R.string.account), session.binding.displayName)
+        }
+        Panel {
+            LinkRow(stringResource(R.string.pair_device), { viewModel.open(Destination.PARENT_PAIRING) })
+            LinkRow(stringResource(R.string.privacy_title), { viewModel.open(Destination.PARENT_PRIVACY) })
+            LinkRow(stringResource(R.string.audit_title), { viewModel.open(Destination.PARENT_AUDIT) })
+            LinkRow(
+                stringResource(R.string.reset_open),
+                { viewModel.open(Destination.PARENT_RESET) },
+                MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+
+@Composable
+private fun ParentPairing(controller: ParentController, viewModel: AppViewModel) {
+    val invitation by controller.invitation.collectAsStateWithLifecycle()
+    Page(
+        stringResource(R.string.pair_device),
+        stringResource(R.string.pair_device_body),
+        viewModel::back,
+    ) {
+        invitation?.let {
+            Panel(MaterialTheme.colorScheme.primaryContainer) {
+                Text(
+                    it.code.chunked(3).joinToString(" "),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    stringResource(
+                        R.string.code_valid_until,
+                        it.expiresAt.timeLabel(controller.clock),
+                    ),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+        }
+        if (viewModel.demo != null) Note(stringResource(R.string.code_demo_note))
+        WideButton(stringResource(R.string.create_code), onClick = controller::createInvitation)
+    }
+}
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/ui/ChildScreens.kt
+package id.nggr.familycontrol.ui
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nggr.familycontrol.AppViewModel
+import id.nggr.familycontrol.ChildController
+import id.nggr.familycontrol.FormStatus
+import id.nggr.familycontrol.R
+import id.nggr.familycontrol.domain.ChildOverview
+import id.nggr.familycontrol.domain.Destination
+import id.nggr.familycontrol.domain.Load
+import id.nggr.familycontrol.domain.Role
+import id.nggr.familycontrol.domain.SessionState
+import id.nggr.familycontrol.domain.UsageReport
+import id.nggr.familycontrol.domain.evaluate
+import java.time.LocalTime
+
+@Composable
+fun ChildScreen(
+    destination: Destination,
+    session: SessionState.Active,
+    controller: ChildController,
+    form: FormStatus,
+    viewModel: AppViewModel,
+) {
+    val overview by controller.overview.collectAsStateWithLifecycle()
+    when (destination) {
+        Destination.CHILD_HOME -> ChildHome(overview, controller)
+        Destination.CHILD_RULES -> ChildRules(overview, controller)
+        Destination.CHILD_PRIVACY -> ChildPrivacy(session, overview, viewModel)
+        Destination.CHILD_AUDIT -> AuditScreen(controller, viewModel::back)
+        Destination.CHILD_RESET -> ResetScreen(Role.CHILD, form, viewModel)
+        // Parent destinations are unreachable here: AccessGuard rejects them.
+        else -> Unit
+    }
+}
+
+@Composable
+private fun ChildHome(load: Load<ChildOverview>, controller: ChildController) =
+    Page(stringResource(R.string.tab_home)) {
+        val syncFailed by controller.syncFailed.collectAsStateWithLifecycle()
+        LoadContent(load) { overview ->
+            Panel {
+                SectionTitle(stringResource(R.string.monitoring_on))
+                Note(stringResource(R.string.guardian_sees, overview.guardianName))
+                FactRow(
+                    stringResource(R.string.last_updated),
+                    relativeTime(overview.lastSync, controller.clock),
+                )
+                OutlinedButton(
+                    onClick = controller::syncNow,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.sync_now)) }
+                if (syncFailed) ErrorNote(stringResource(R.string.sync_failed))
+            }
+            LoadContent(overview.usage) { TodayPanel(it, overview.policy) }
+        }
+        SectionTitle(stringResource(R.string.sharing_inactive))
+        Note(stringResource(R.string.not_available_child))
+    }
+
+@Composable
+private fun ChildRules(load: Load<ChildOverview>, controller: ChildController) =
+    Page(stringResource(R.string.tab_rules)) {
+        LoadContent(load) { overview ->
+            val policy = overview.policy
+            val used = (overview.usage as? Load.Ready<UsageReport>)?.value?.today?.total
+            val status = policy.evaluate(used, LocalTime.now(controller.clock))
+            val remaining = status.remaining
+            if (status.limitReached || status.isBedtime || remaining != null) {
+                Panel(MaterialTheme.colorScheme.primaryContainer) {
+                    Text(
+                        when {
+                            status.isBedtime -> stringResource(R.string.bedtime_now)
+                            remaining != null && !status.limitReached ->
+                                stringResource(R.string.remaining, remaining.label())
+                            else -> stringResource(R.string.limit_reached)
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+            Panel {
+                FactRow(
+                    stringResource(R.string.daily_limit),
+                    policy.dailyLimit?.label() ?: stringResource(R.string.none_set),
+                )
+                FactRow(stringResource(R.string.bedtime), policy.bedtime.label())
+            }
+        }
+        Note(stringResource(R.string.rules_advisory_child))
+    }
+
+@Composable
+private fun ChildPrivacy(
+    session: SessionState.Active,
+    load: Load<ChildOverview>,
+    viewModel: AppViewModel,
+) = Page(stringResource(R.string.privacy_title), stringResource(R.string.phase_note)) {
+    Panel {
+        FactRow(stringResource(R.string.active_role), stringResource(R.string.role_child))
+        FactRow(stringResource(R.string.account), session.binding.displayName)
+        (load as? Load.Ready)?.let {
+            FactRow(stringResource(R.string.linked_guardian), it.value.guardianName)
+        }
+    }
+    DataDisclosure()
+    Note(stringResource(R.string.retention))
+    Panel {
+        LinkRow(stringResource(R.string.audit_title), { viewModel.open(Destination.CHILD_AUDIT) })
+        LinkRow(
+            stringResource(R.string.reset_open),
+            { viewModel.open(Destination.CHILD_RESET) },
+            MaterialTheme.colorScheme.error,
+        )
+    }
+}
+=== FILE app/src/testDemo/kotlin/id/nggr/familycontrol/DemoAppTest.kt
+package id.nggr.familycontrol
+
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "in-w411dp-h891dp-420dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class DemoAppTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    private fun awaitText(text: String) = rule.waitUntil("text: $text", 15_000) {
+        rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun awaitGone(text: String) = rule.waitUntil("gone: $text", 15_000) {
+        rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isEmpty()
+    }
+
+    private fun tap(text: String) {
+        awaitText(text)
+        val node = rule.onNode(hasText(text) and hasClickAction())
+        // Tabs, dialogs and the banner live outside the scrolling page.
+        runCatching { node.performScrollTo() }
+        node.performClick()
+    }
+
+    private fun acceptDisclosure() {
+        awaitText("Lanjut")
+        rule.onNode(hasText("Lanjut") and hasClickAction()).assertIsNotEnabled()
+        rule.onNode(isToggleable()).performScrollTo().performClick()
+        tap("Lanjut")
+    }
+
+    private fun enterCode(code: String) {
+        rule.waitUntil(15_000) {
+            rule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNode(hasSetTextAction()).performTextReplacement(code)
+    }
+
+    private fun enrollParent() {
+        tap("Saya Orang Tua")
+        acceptDisclosure()
+        tap("Masuk dengan akun demo")
+        awaitText("Pemakaian hari ini")
+    }
+
+    private fun enrollChild() {
+        tap("Saya Anak")
+        acceptDisclosure()
+        enterCode("482913")
+        tap("Periksa kode")
+        awaitText("Kode ini dari Ibu Demo")
+        tap("Ya, hubungkan")
+        awaitText("Family Guard aktif di HP ini")
+    }
+
+    private fun screenshot(name: String) {
+        val dir = System.getProperty("screenshotDir").orEmpty()
+        if (dir.isEmpty()) return
+        rule.waitForIdle()
+        File(dir).mkdirs()
+        File(dir, "$name.png").outputStream().use {
+            rule.onRoot().captureToImage().asAndroidBitmap()
+                .compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    @Test
+    fun parentSeesDashboardChartAndRules() {
+        awaitText("Mode demo")
+        screenshot("01-pilih-peran")
+        enrollParent()
+        awaitText("1 jam 30 mnt")
+        screenshot("02-orangtua-beranda")
+        tap("Aktivitas")
+        awaitText("7 hari terakhir")
+        screenshot("03-orangtua-aktivitas")
+        tap("Aturan")
+        awaitText("Simpan aturan")
+        rule.onNode(
+            hasContentDescription("Tambah Batas harian"),
+        ).performScrollTo().performClick()
+        awaitText("2 jam 15 mnt")
+        tap("Simpan aturan")
+        awaitText("Aturan tersimpan")
+        screenshot("04-orangtua-aturan")
+        tap("Pengaturan")
+        awaitText("Peran HP ini")
+        screenshot("05-orangtua-pengaturan")
+    }
+
+    @Test
+    fun childPairsAndSeesNoParentControls() {
+        enrollChild()
+        screenshot("06-anak-beranda")
+        assertTrue(rule.onAllNodes(hasText("Pengaturan")).fetchSemanticsNodes().isEmpty())
+        tap("Aturan")
+        awaitText("Sisa 30 mnt hari ini")
+        assertTrue(rule.onAllNodes(hasText("Simpan aturan")).fetchSemanticsNodes().isEmpty())
+        tap("Privasi")
+        awaitText("Yang tidak pernah diambil")
+        screenshot("07-anak-privasi")
+    }
+
+    @Test
+    fun wrongAndExpiredCodesAreExplained() {
+        tap("Saya Anak")
+        acceptDisclosure()
+        enterCode("999999")
+        tap("Periksa kode")
+        awaitText("Kode tidak cocok atau sudah dipakai")
+        screenshot("08-anak-kode-salah")
+        enterCode("111111")
+        tap("Periksa kode")
+        awaitText("Kode sudah kedaluwarsa")
+    }
+
+    @Test
+    fun childUnlinkNeedsApprovalAndReturnsToRolePicker() {
+        enrollChild()
+        tap("Privasi")
+        tap("Lepas tautan dan ganti peran")
+        enterCode("000000")
+        tap("Lepas tautan")
+        awaitText("Kode persetujuan tidak cocok")
+        enterCode("246810")
+        tap("Lepas tautan")
+        awaitText("HP ini dipakai siapa?")
+        // The role can now be chosen again, from scratch.
+        enrollParent()
+    }
+
+    @Test
+    fun enrollmentSurvivesRecreation() {
+        enrollChild()
+        rule.activityRule.scenario.recreate()
+        awaitText("Family Guard aktif di HP ini")
+    }
+
+    @Test
+    fun missingPermissionShowsNoNumbers() {
+        enrollParent()
+        tap("Ubah keadaan")
+        tap("Izin penggunaan ditolak")
+        awaitText("Izin akses penggunaan belum diberikan")
+        awaitGone("Pemakaian hari ini")
+        screenshot("09-izin-ditolak")
+    }
+
+    @Test
+    @Config(qualifiers = "in-w411dp-h891dp-night-420dpi")
+    fun darkModeHome() {
+        enrollParent()
+        screenshot("10-mode-gelap")
+    }
+
+    /** Release gate: Phase 1 must not be able to capture, listen, locate or read usage. */
+    @Test
+    fun manifestRequestsNoPermissionsAndNoServices() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = app.packageManager.getPackageInfo(
+            app.packageName,
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or
+                PackageManager.GET_META_DATA,
+        )
+        assertEquals("id.nggr.familycontrol", app.packageName)
+        val requested = info.requestedPermissions.orEmpty().toList()
+        assertEquals(
+            emptyList<String>(),
+            requested.filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") },
+        )
+        assertTrue(info.services.isNullOrEmpty())
+        assertEquals(
+            "child_monitoring",
+            info.applicationInfo?.metaData?.getString("isMonitoringTool"),
+        )
+    }
+}
