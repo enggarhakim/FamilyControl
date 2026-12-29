@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - name: Domain unit tests
+        run: ./gradlew :core:domain:test 2>&1 | tee -a build.log
+      - name: UI and manifest tests
+        run: ./gradlew :app:testDemoDebugUnitTest -PscreenshotDir="$PWD/build/screenshots" 2>&1 | tee -a build.log
+      - name: Lint
+        run: ./gradlew :app:lintDemoDebug 2>&1 | tee -a build.log
+      - name: Production sources compile without demo data
+        run: ./gradlew :app:compileProdReleaseKotlin 2>&1 | tee -a build.log
+      - name: Debug APK
+        run: |
+          ./gradlew :app:assembleDemoDebug 2>&1 | tee -a build.log
+          apk=app/build/outputs/apk/demo/debug/app-demo-debug.apk
+          {
+            echo '### Debug APK'
+            echo '```'
+            sha256sum "$apk"
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/aapt2" dump badging "$apk" | grep -E "^package|dkVersion|permission"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Test and lint summary
+        if: always()
+        run: |
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import glob, re, xml.etree.ElementTree as ET
+          print('### Tests\n')
+          for f in sorted(glob.glob('**/build/test-results/**/*.xml', recursive=True)):
+              s = ET.parse(f).getroot()
+              print(f"- {s.get('name').split('.')[-1]}: {s.get('tests')} run, {s.get('failures')} failed, {s.get('errors')} errors, {s.get('skipped')} skipped")
+              for c in s.iter('testcase'):
+                  for x in list(c.findall('failure')) + list(c.findall('error')):
+                      print(f"  - `{c.get('name')}`\n\n```\n{(x.text or '')[:1500]}\n```\n")
+          for f in glob.glob('app/build/reports/lint-results-*.xml'):
+              issues = list(ET.parse(f).getroot().iter('issue'))
+              print(f'\n### Lint: {len(issues)} findings\n')
+              for i in issues:
+                  loc = i.find('location')
+                  where = loc.get('file').split('FamilyControl/')[-1] if loc is not None else ''
+                  print(f"- {i.get('severity')} {i.get('id')}: {i.get('message')[:160]} ({where})")
+          try:
+              log = open('build.log', encoding='utf-8').read().split('\n')
+          except FileNotFoundError:
+              log = []
+          bad = [l for l in log if re.match(r'(e: |w: |\* What went wrong|> |ERROR|error:)', l) and not l.startswith('> Task')]
+          if bad:
+              print('\n### Compiler and Gradle messages\n\n```')
+              print('\n'.join(bad[:60]))
+              print('```')
+          EOF
+      - uses: actions/upload-artifact@v7
+        with:
+          name: family-guard-debug-apk
+          path: app/build/outputs/apk/demo/debug/app-demo-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: reports-and-screenshots
+          path: |
+            build/screenshots
+            **/build/reports
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: npm ci
+      - name: Firestore rules tests
+        run: npm test 2>&1 | tee test.log
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### Firestore rules'; echo '```'; tail -40 test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
