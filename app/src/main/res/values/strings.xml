@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Default language is Indonesian. Add values-en/strings.xml to provide English. -->
+<resources>
+    <string name="app_name">Family Guard</string>
+    <string name="back">Kembali</string>
+    <string name="cancel">Batal</string>
+    <string name="role_parent">Orang Tua</string>
+    <string name="role_child">Anak</string>
+
+    <string name="demo_banner">Mode demo. Semua data di sini hanya contoh.</string>
+    <string name="demo_change">Ubah keadaan</string>
+    <string name="demo_title">Keadaan contoh</string>
+    <string name="demo_normal">Data lengkap</string>
+    <string name="demo_loading">Sedang memuat</string>
+    <string name="demo_empty">Belum ada data</string>
+    <string name="demo_permission">Izin penggunaan ditolak</string>
+    <string name="demo_offline">Tidak ada koneksi</string>
+    <string name="demo_failed">Gagal memuat</string>
+
+    <string name="welcome_title">HP ini dipakai siapa?</string>
+    <string name="welcome_body">Pasang Family Guard di HP orang tua dan HP anak, lalu pilih peran yang sesuai di masing-masing HP.</string>
+    <string name="pick_parent">Saya Orang Tua</string>
+    <string name="pick_parent_body">Melihat ringkasan pemakaian HP anak dan mengatur jadwal.</string>
+    <string name="pick_child">Saya Anak</string>
+    <string name="pick_child_body">Terhubung dengan orang tua dan melihat aturan yang berlaku.</string>
+    <string name="welcome_note">Memilih peran belum memberi akses apa pun. Akses baru terbuka setelah masuk atau terhubung.</string>
+
+    <string name="disclosure_parent_title">Sebelum mulai mendampingi</string>
+    <string name="disclosure_parent_body">Family Guard bekerja terbuka. Anak selalu tahu aplikasi ini terpasang dan data apa yang Anda lihat.</string>
+    <string name="disclosure_child_title">Apa yang dilihat orang tuamu?</string>
+    <string name="disclosure_child_body">Baca bersama orang tuamu, ya. Kamu boleh bertanya kalau ada yang belum jelas.</string>
+    <string name="collected_title">Yang dibagikan ke orang tua</string>
+    <string name="collected_usage">Nama aplikasi dan lama pemakaiannya per hari</string>
+    <string name="collected_battery">Persentase baterai</string>
+    <string name="collected_sync">Waktu terakhir data dikirim</string>
+    <string name="not_collected_title">Yang tidak pernah diambil</string>
+    <string name="not_messages">Isi pesan, kontak, dan kata sandi</string>
+    <string name="not_media">Foto, video, kamera, dan mikrofon</string>
+    <string name="not_location">Lokasi dan halaman web yang dibuka</string>
+    <string name="not_screen">Rekaman atau tangkapan layar</string>
+    <string name="agree_parent">Saya orang tua atau wali anak ini dan sudah menjelaskannya kepada anak.</string>
+    <string name="agree_child">Aku sudah membaca ini bersama orang tuaku.</string>
+    <string name="continue_action">Lanjut</string>
+
+    <string name="signin_title">Masuk sebagai orang tua</string>
+    <string name="signin_body">Akun orang tua dipakai untuk menghubungkan HP anak dan menjaga data keluarga tetap terpisah.</string>
+    <string name="signin_demo">Masuk dengan akun demo</string>
+    <string name="unconfigured">Versi ini belum tersambung ke layanan akun, jadi belum bisa dipakai masuk atau menghubungkan HP.</string>
+    <string name="pair_title">Hubungkan dengan orang tua</string>
+    <string name="pair_body">Minta orang tuamu membuka Family Guard dan menunjukkan kode 6 angka.</string>
+    <string name="pair_code">Kode undangan</string>
+    <string name="pair_check">Periksa kode</string>
+    <string name="pair_demo_hint">Kode demo: %1$s</string>
+    <string name="pair_found">Kode ini dari %1$s</string>
+    <string name="pair_found_body">Pastikan ini benar orang tuamu. Setelah terhubung, ringkasan pemakaian HP ini bisa dilihat olehnya.</string>
+    <string name="pair_accept">Ya, hubungkan</string>
+    <string name="pair_reject">Bukan orang tuaku</string>
+    <string name="pair_invalid">Kode tidak cocok atau sudah dipakai. Minta kode baru.</string>
+    <string name="pair_expired">Kode sudah kedaluwarsa. Minta kode baru.</string>
+    <string name="pair_locked">Terlalu banyak percobaan. Tunggu 15 menit, lalu coba lagi.</string>
+    <string name="enroll_failed">Belum berhasil tersambung. Coba lagi.</string>
+
+    <string name="tab_home">Beranda</string>
+    <string name="tab_activity">Aktivitas</string>
+    <string name="tab_rules">Aturan</string>
+    <string name="tab_settings">Pengaturan</string>
+    <string name="tab_privacy">Privasi</string>
+
+    <string name="used_today">Pemakaian hari ini</string>
+    <string name="of_limit">dari batas %1$s</string>
+    <string name="no_limit">Tanpa batas harian</string>
+    <string name="no_data_today">Belum ada data hari ini</string>
+    <string name="battery">Baterai</string>
+    <string name="unknown">Belum diketahui</string>
+    <string name="last_updated">Data terakhir diperbarui</string>
+    <string name="freshness_delayed">Pengiriman data tertunda. Ini belum tentu berarti HP mati atau tidak tersambung.</string>
+    <string name="next_bedtime">Waktu istirahat</string>
+    <string name="none_set">Belum diatur</string>
+    <string name="not_available_title">Belum ada di versi ini</string>
+    <string name="not_available_parent">Lihat layar dan bantuan jarak jauh belum tersedia. Keduanya nanti hanya berjalan setelah anak menyetujui di HP-nya.</string>
+    <string name="not_available_child">Berbagi layar dan minta bantuan belum tersedia. Nanti kamu yang memutuskan setiap kali ada permintaan.</string>
+
+    <string name="seven_days">7 hari terakhir</string>
+    <string name="daily_average">Rata-rata %1$s per hari</string>
+    <string name="missing_days">Tanda garis berarti tidak ada data yang diterima pada hari itu.</string>
+    <string name="per_app">Per aplikasi, 7 hari</string>
+    <string name="estimate_note">Angka ini perkiraan dari catatan sistem Android.</string>
+    <string name="day_value">%1$s, %2$s</string>
+    <string name="no_data">tidak ada data</string>
+
+    <string name="daily_limit">Batas harian</string>
+    <string name="bedtime">Waktu istirahat malam</string>
+    <string name="bedtime_start">Mulai</string>
+    <string name="bedtime_end">Selesai</string>
+    <string name="decrease">Kurangi %1$s</string>
+    <string name="increase">Tambah %1$s</string>
+    <string name="save_rules">Simpan aturan</string>
+    <string name="rules_saved">Aturan tersimpan</string>
+    <string name="rules_failed">Aturan belum tersimpan. Coba lagi.</string>
+    <string name="rules_advisory_parent">Aturan ini tampil sebagai pengingat di HP anak. Family Guard tidak memblokir aplikasi.</string>
+    <string name="rules_advisory_child">Aturan ini pengingat. Aplikasi lain dan panggilan darurat tetap bisa dipakai.</string>
+    <string name="rules_for">Untuk HP %1$s</string>
+    <string name="remaining">Sisa %1$s hari ini</string>
+    <string name="limit_reached">Batas hari ini sudah tercapai. Yuk, istirahat dulu.</string>
+    <string name="bedtime_now">Sekarang waktu istirahat.</string>
+    <string name="range">%1$s sampai %2$s</string>
+
+    <string name="active_role">Peran HP ini</string>
+    <string name="account">Akun</string>
+    <string name="pair_device">Hubungkan HP anak</string>
+    <string name="pair_device_body">Buka Family Guard di HP anak, pilih Saya Anak, lalu masukkan kode ini.</string>
+    <string name="create_code">Buat kode undangan</string>
+    <string name="code_valid_until">Berlaku sampai %1$s dan hanya bisa dipakai sekali.</string>
+    <string name="code_demo_note">Mode demo tidak menghubungkan dua HP sungguhan. Kode ini hanya untuk mencoba alurnya di HP anak.</string>
+    <string name="privacy_title">Privasi dan data</string>
+    <string name="retention">Ringkasan pemakaian dirancang untuk dihapus otomatis setelah 30 hari.</string>
+    <string name="phase_note">Versi ini belum membaca data pemakaian HP dan belum mengirim apa pun ke internet.</string>
+    <string name="audit_title">Riwayat kejadian</string>
+    <string name="audit_paired">HP dihubungkan</string>
+    <string name="audit_policy">Aturan diubah</string>
+    <string name="audit_requested">Permintaan lihat layar</string>
+    <string name="audit_declined">Berbagi layar tidak disetujui</string>
+    <string name="audit_row">%1$s, %2$s</string>
+
+    <string name="reset_open">Lepas tautan dan ganti peran</string>
+    <string name="reset_title">Lepas tautan HP ini</string>
+    <string name="reset_parent_body">Anda akan keluar, akses HP ini dicabut, dan data keluarga di HP ini dihapus. Untuk memakai peran lain, HP harus didaftarkan ulang.</string>
+    <string name="reset_child_body">Setelah dilepas, HP ini berhenti berbagi data dengan orang tuamu. Orang tuamu perlu memberikan kode persetujuan.</string>
+    <string name="approval_code">Kode persetujuan orang tua</string>
+    <string name="reset_action">Lepas tautan</string>
+    <string name="reset_demo_hint">Kode persetujuan demo: %1$s</string>
+    <string name="reset_unauthorized">Kode persetujuan tidak cocok.</string>
+    <string name="reset_revoke_failed">Akses belum bisa dicabut, jadi HP ini masih terhubung. Periksa koneksi, lalu coba lagi.</string>
+    <string name="reset_clear_failed">Akses sudah dicabut, tetapi data di HP ini belum terhapus. Coba lagi.</string>
+
+    <string name="monitoring_on">Family Guard aktif di HP ini</string>
+    <string name="guardian_sees">%1$s bisa melihat ringkasan pemakaianmu.</string>
+    <string name="sync_now">Kirim data sekarang</string>
+    <string name="sync_failed">Data belum terkirim. Coba lagi saat ada koneksi.</string>
+    <string name="linked_guardian">Terhubung dengan</string>
+    <string name="sharing_inactive">Berbagi layar tidak aktif</string>
+
+    <string name="state_loading">Memuat data</string>
+    <string name="state_empty_title">Belum ada data</string>
+    <string name="state_empty_body">Data akan muncul setelah HP anak terhubung dan mengirim ringkasan pertama.</string>
+    <string name="state_permission_title">Izin akses penggunaan belum diberikan</string>
+    <string name="state_permission_body">Tanpa izin ini, Family Guard tidak bisa membaca lama pemakaian aplikasi. Tidak ada angka yang ditampilkan karena memang tidak ada datanya.</string>
+    <string name="state_offline_title">Tidak ada koneksi</string>
+    <string name="state_offline_cached">Menampilkan data terakhir yang tersimpan di HP ini.</string>
+    <string name="state_offline_body">Sambungkan HP ini ke internet, lalu buka lagi halaman ini.</string>
+    <string name="state_failed_title">Data gagal dimuat</string>
+    <string name="state_failed_body">Data Anda tidak berubah. Coba lagi sebentar lagi.</string>
+
+    <string name="time_now">Baru saja</string>
+    <string name="time_minutes">%1$d menit lalu</string>
+    <string name="time_hours">%1$d jam lalu</string>
+    <string name="duration_minutes">%1$d mnt</string>
+    <string name="duration_hours">%1$d jam</string>
+    <string name="duration_both">%1$d jam %2$d mnt</string>
+    <string name="percent">%1$d%%</string>
+</resources>

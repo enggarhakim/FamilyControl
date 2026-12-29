@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phase 1 requests no permissions and declares no services. ManifestPrivacyTest enforces it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Declares this openly as a parental monitoring app. Google Play documents the flag at
+         manifest level; the copy inside application is readable through PackageManager. -->
+    <meta-data
+        android:name="isMonitoringTool"
+        android:value="child_monitoring" />
+
+    <application
+        android:name=".FamilyApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.FamilyGuard">
+
+        <meta-data
+            android:name="isMonitoringTool"
+            android:value="child_monitoring" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
