@@ -1,0 +1,1455 @@
+=== FILE core/domain/src/main/kotlin/id/nggr/familycontrol/domain/Session.kt
+package id.nggr.familycontrol.domain
+
+/** The two mutually exclusive device roles inside the single APK. */
+enum class Role { PARENT, CHILD }
+
+/**
+ * Where this installation is in its lifecycle.
+ *
+ * The role in [Onboarding] and [Enrolling] is only a preference picked on the first screen. It
+ * grants nothing. Only [Active], produced by a successful enrollment, opens role screens, and a
+ * real backend must still verify every operation.
+ */
+sealed interface SessionState {
+    data object ChoosingRole : SessionState
+
+    data class Onboarding(val role: Role) : SessionState
+
+    data class Enrolling(val role: Role) : SessionState
+
+    data class Active(val role: Role, val binding: DeviceBinding) : SessionState
+}
+
+/** Non-secret identifiers of an enrollment. Credentials never belong here. */
+data class DeviceBinding(val familyId: String, val principalId: String, val displayName: String)
+
+sealed interface SessionEvent {
+    data class PickRole(val role: Role) : SessionEvent
+
+    data object AcceptDisclosure : SessionEvent
+
+    data object BackToRolePicker : SessionEvent
+
+    /** Issued by the enrollment gateway, never built from user input. */
+    data class Enrolled(val role: Role, val binding: DeviceBinding) : SessionEvent
+}
+
+/** Pure transition function. Returns null when the event is not allowed in the current state. */
+fun SessionState.reduce(event: SessionEvent): SessionState? = when (this) {
+    SessionState.ChoosingRole ->
+        if (event is SessionEvent.PickRole) SessionState.Onboarding(event.role) else null
+
+    is SessionState.Onboarding -> when (event) {
+        SessionEvent.AcceptDisclosure -> SessionState.Enrolling(role)
+        SessionEvent.BackToRolePicker -> SessionState.ChoosingRole
+        else -> null
+    }
+
+    is SessionState.Enrolling -> when (event) {
+        SessionEvent.BackToRolePicker -> SessionState.ChoosingRole
+        // An enrollment for another role must never be able to upgrade this installation.
+        is SessionEvent.Enrolled ->
+            if (event.role == role) SessionState.Active(role, event.binding) else null
+        else -> null
+    }
+
+    // Leaving Active is only possible through SecureReset.
+    is SessionState.Active -> null
+}
+=== FILE core/domain/src/main/kotlin/id/nggr/familycontrol/domain/Navigation.kt
+package id.nggr.familycontrol.domain
+
+/** Every role screen, tagged with the only role that may open it. */
+enum class Destination(val role: Role, val isTab: Boolean) {
+    PARENT_HOME(Role.PARENT, true),
+    PARENT_ACTIVITY(Role.PARENT, true),
+    PARENT_RULES(Role.PARENT, true),
+    PARENT_SETTINGS(Role.PARENT, true),
+    PARENT_PAIRING(Role.PARENT, false),
+    PARENT_PRIVACY(Role.PARENT, false),
+    PARENT_AUDIT(Role.PARENT, false),
+    PARENT_RESET(Role.PARENT, false),
+    CHILD_HOME(Role.CHILD, true),
+    CHILD_RULES(Role.CHILD, true),
+    CHILD_PRIVACY(Role.CHILD, true),
+    CHILD_AUDIT(Role.CHILD, false),
+    CHILD_RESET(Role.CHILD, false),
+    ;
+
+    companion object {
+        fun homeOf(role: Role): Destination = tabsOf(role).first()
+
+        fun tabsOf(role: Role): List<Destination> = entries.filter { it.role == role && it.isTab }
+    }
+}
+
+object AccessGuard {
+    /** Deny by default: only an active enrollment for the same role may open a destination. */
+    fun canOpen(session: SessionState, destination: Destination): Boolean =
+        session is SessionState.Active && session.role == destination.role
+}
+
+/** Immutable back stack. Forbidden destinations leave the stack unchanged. */
+data class NavStack(val entries: List<Destination>) {
+    val current: Destination get() = entries.last()
+    val canGoBack: Boolean get() = entries.size > 1
+
+    fun open(session: SessionState, destination: Destination): NavStack = when {
+        !AccessGuard.canOpen(session, destination) -> this
+        destination == current -> this
+        destination.isTab -> {
+            val home = Destination.homeOf(destination.role)
+            NavStack(if (destination == home) listOf(home) else listOf(home, destination))
+        }
+        else -> NavStack(entries + destination)
+    }
+
+    fun back(): NavStack = if (canGoBack) NavStack(entries.dropLast(1)) else this
+
+    companion object {
+        fun startFor(role: Role) = NavStack(listOf(Destination.homeOf(role)))
+
+        /** Restores a saved stack, falling back to home if any entry is not allowed. */
+        fun restore(session: SessionState.Active, saved: List<Destination>): NavStack =
+            if (saved.isNotEmpty() && saved.all { AccessGuard.canOpen(session, it) }) {
+                NavStack(saved)
+            } else {
+                startFor(session.role)
+            }
+    }
+}
+=== FILE core/domain/src/main/kotlin/id/nggr/familycontrol/domain/Usage.kt
+package id.nggr.familycontrol.domain
+
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+
+data class AppUsage(val packageName: String, val displayName: String, val foreground: Duration)
+
+/** Aggregated usage of one local calendar day. Totals are estimates based on OS events. */
+data class UsageDay(val date: LocalDate, val apps: List<AppUsage>) {
+    val total: Duration = apps.fold(Duration.ZERO) { sum, app -> sum + app.foreground }
+}
+
+/** A day in a report. [usage] is null when nothing was received: missing is not zero. */
+data class ReportDay(val date: LocalDate, val usage: UsageDay?)
+
+data class UsageReport(val days: List<ReportDay>) {
+    val today: UsageDay? get() = days.lastOrNull()?.usage
+    val hasAnyData: Boolean get() = days.any { it.usage != null }
+
+    /** Average over days that have data, or null if there are none. */
+    val dailyAverage: Duration?
+        get() {
+            val known = days.mapNotNull { it.usage }
+            if (known.isEmpty()) return null
+            return known.fold(Duration.ZERO) { sum, day -> sum + day.total }
+                .dividedBy(known.size.toLong())
+        }
+
+    /** Per-app totals over the whole period, longest first. */
+    val byApp: List<AppUsage>
+        get() = days.mapNotNull { it.usage }
+            .flatMap { it.apps }
+            .groupBy { it.packageName }
+            .map { (packageName, rows) ->
+                AppUsage(
+                    packageName = packageName,
+                    displayName = rows.last().displayName,
+                    foreground = rows.fold(Duration.ZERO) { sum, row -> sum + row.foreground },
+                )
+            }
+            .sortedWith(compareByDescending<AppUsage> { it.foreground }.thenBy { it.packageName })
+
+    companion object {
+        const val PERIOD_DAYS = 7
+
+        /** Builds a 7-day window ending [today]. Repeated uploads of a date keep the last one. */
+        fun lastSevenDays(today: LocalDate, received: List<UsageDay>): UsageReport {
+            val byDate = received.associateBy { it.date }
+            return UsageReport(
+                (PERIOD_DAYS - 1 downTo 0).map { offset ->
+                    val date = today.minusDays(offset.toLong())
+                    ReportDay(date, byDate[date])
+                },
+            )
+        }
+    }
+}
+
+/**
+ * How recent the last sync is. There is deliberately no "offline" value: a late background sync
+ * does not prove that a phone is disconnected.
+ */
+enum class Freshness {
+    RECENT, DELAYED, UNKNOWN;
+
+    companion object {
+        /** Sync is requested every 30 minutes; two missed runs count as delayed. */
+        val RECENT_LIMIT: Duration = Duration.ofMinutes(90)
+
+        fun of(lastSync: Instant?, now: Instant): Freshness = when {
+            lastSync == null || lastSync.isAfter(now) -> UNKNOWN
+            Duration.between(lastSync, now) <= RECENT_LIMIT -> RECENT
+            else -> DELAYED
+        }
+    }
+}
+=== FILE core/domain/src/main/kotlin/id/nggr/familycontrol/domain/Policy.kt
+package id.nggr.familycontrol.domain
+
+import java.time.Duration
+import java.time.LocalTime
+
+/** May cross midnight, e.g. 21:00 to 05:30. Start is inclusive, end is exclusive. */
+data class BedtimeWindow(val start: LocalTime, val end: LocalTime) {
+    init {
+        require(start != end) { "Bedtime start and end must differ" }
+    }
+
+    operator fun contains(time: LocalTime): Boolean =
+        if (start < end) time >= start && time < end else time >= start || time < end
+}
+
+data class FamilyPolicy(val version: Int, val dailyLimit: Duration?, val bedtime: BedtimeWindow?) {
+    init {
+        require(version >= 0) { "Version must not be negative" }
+        require(dailyLimit == null || dailyLimit in MIN_LIMIT..MAX_LIMIT) { "Limit out of range" }
+    }
+
+    companion object {
+        val MIN_LIMIT: Duration = Duration.ofMinutes(30)
+        val MAX_LIMIT: Duration = Duration.ofHours(12)
+        val LIMIT_STEP: Duration = Duration.ofMinutes(15)
+    }
+}
+
+/** What this phone can really do with a rule. An ordinary install is always [UNMANAGED]. */
+enum class ManagementCapability { UNMANAGED, MANAGED_SUPPORTED, MANAGED_UNSUPPORTED }
+
+data class PolicyStatus(val remaining: Duration?, val limitReached: Boolean, val isBedtime: Boolean)
+
+/** Advisory only: this describes the rules and never blocks anything. */
+fun FamilyPolicy.evaluate(usedToday: Duration?, now: LocalTime): PolicyStatus {
+    val limit = dailyLimit
+    val remaining =
+        if (limit == null || usedToday == null) null else maxOf(Duration.ZERO, limit - usedToday)
+    return PolicyStatus(
+        remaining = remaining,
+        limitReached = remaining == Duration.ZERO,
+        isBedtime = bedtime?.contains(now) ?: false,
+    )
+}
+=== FILE core/domain/src/main/kotlin/id/nggr/familycontrol/domain/Repositories.kt
+package id.nggr.familycontrol.domain
+
+import java.time.Clock
+import java.time.Instant
+import kotlinx.coroutines.flow.Flow
+
+/** Result of asking for data, with every state the UI has to show. */
+sealed interface Load<out T> {
+    data object Loading : Load<Nothing>
+
+    data class Ready<T>(val value: T) : Load<T>
+
+    /** Nothing was received yet. */
+    data object Empty : Load<Nothing>
+
+    /** The child has not granted, or has revoked, the usage access permission. */
+    data object PermissionMissing : Load<Nothing>
+
+    /** This phone has no connection. [cached] is the last known value, if any. */
+    data class Offline<T>(val cached: T?) : Load<T>
+
+    data object Failed : Load<Nothing>
+}
+
+data class DeviceStatus(
+    val id: String,
+    val childName: String,
+    val model: String,
+    val batteryPercent: Int?,
+    val lastSync: Instant?,
+)
+
+data class DeviceOverview(val status: DeviceStatus, val usage: Load<UsageReport>)
+
+enum class AuditType { DEVICE_PAIRED, POLICY_CHANGED, SHARING_REQUESTED, SHARING_DECLINED }
+
+data class AuditEvent(val id: String, val type: AuditType, val actor: String, val at: Instant)
+
+/** Operations available only to an enrolled guardian. */
+interface ParentRepository {
+    fun devices(): Flow<Load<List<DeviceOverview>>>
+
+    fun policy(deviceId: String): Flow<FamilyPolicy>
+
+    suspend fun savePolicy(deviceId: String, policy: FamilyPolicy): Result<Unit>
+
+    fun auditEvents(): Flow<Load<List<AuditEvent>>>
+
+    suspend fun createInvitation(): Result<Invitation>
+}
+
+data class ChildOverview(
+    val guardianName: String,
+    val lastSync: Instant?,
+    val policy: FamilyPolicy,
+    val capability: ManagementCapability,
+    val usage: Load<UsageReport>,
+)
+
+/** Operations available to a child device. It exposes no way to change rules or other devices. */
+interface ChildRepository {
+    fun overview(): Flow<Load<ChildOverview>>
+
+    fun auditEvents(): Flow<Load<List<AuditEvent>>>
+
+    suspend fun syncNow(): Result<Unit>
+}
+
+/** Turns an onboarding choice into an authorized enrollment. */
+interface EnrollmentGateway {
+    suspend fun signInGuardian(): Result<SessionEvent.Enrolled>
+
+    /** Identifies the guardian behind an invitation so the child can check before accepting. */
+    suspend fun inspectInvitation(code: String): InvitationCheck
+
+    suspend fun acceptInvitation(code: String): Result<SessionEvent.Enrolled>
+}
+
+interface SessionStore {
+    val state: Flow<SessionState>
+
+    suspend fun save(state: SessionState)
+}
+
+/** Everything role-specific. The app gets one instance per build environment. */
+interface BackendServices {
+    /** False when this build has no backend, so the UI must not offer enrollment. */
+    val isConfigured: Boolean
+    val clock: Clock
+    val enrollment: EnrollmentGateway
+    val resetGateway: ResetGateway
+
+    /** Null unless [session] is an active enrollment as guardian. */
+    fun parent(session: SessionState): ParentRepository?
+
+    /** Null unless [session] is an active enrollment as child. */
+    fun child(session: SessionState): ChildRepository?
+}
+=== FILE core/domain/src/main/kotlin/id/nggr/familycontrol/domain/Invitation.kt
+package id.nggr.familycontrol.domain
+
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+
+data class Invitation(val code: String, val guardianName: String, val expiresAt: Instant)
+
+sealed interface InvitationCheck {
+    data class Valid(val guardianName: String) : InvitationCheck
+
+    /** Unknown and already used codes look the same so that guessing reveals nothing. */
+    data object Invalid : InvitationCheck
+
+    data object Expired : InvitationCheck
+
+    data object TooManyAttempts : InvitationCheck
+}
+
+/**
+ * Rules for short-lived, single-use invitations.
+ *
+ * This is the reference behaviour used by the demo. In Phase 2 the server owns these rules and a
+ * client-side result never grants access.
+ */
+class InvitationLedger(
+    private val clock: Clock,
+    private val validity: Duration = Duration.ofMinutes(10),
+    private val maxFailures: Int = 5,
+    private val lockout: Duration = Duration.ofMinutes(15),
+) {
+    private val open = mutableMapOf<String, Invitation>()
+    private var failures = 0
+    private var lockedUntil: Instant = Instant.MIN
+
+    @Synchronized
+    fun issue(
+        code: String,
+        guardianName: String,
+        validFor: Duration = validity,
+    ): Invitation {
+        require(isWellFormed(code)) { "Code must have $CODE_LENGTH digits" }
+        val invitation = Invitation(code, guardianName, clock.instant() + validFor)
+        open[code] = invitation
+        return invitation
+    }
+
+    @Synchronized
+    fun check(code: String): InvitationCheck {
+        val now = clock.instant()
+        if (now < lockedUntil) return InvitationCheck.TooManyAttempts
+        val invitation = open[code]
+        return when {
+            invitation == null -> {
+                registerFailure(now)
+                InvitationCheck.Invalid
+            }
+            now >= invitation.expiresAt -> InvitationCheck.Expired
+            else -> InvitationCheck.Valid(invitation.guardianName)
+        }
+    }
+
+    /** Consumes the invitation. A second call with the same code is rejected. */
+    @Synchronized
+    fun redeem(code: String): InvitationCheck {
+        val result = check(code)
+        if (result is InvitationCheck.Valid) {
+            open.remove(code)
+            failures = 0
+        }
+        return result
+    }
+
+    private fun registerFailure(now: Instant) {
+        failures++
+        if (failures >= maxFailures) {
+            failures = 0
+            lockedUntil = now + lockout
+        }
+    }
+
+    companion object {
+        const val CODE_LENGTH = 6
+
+        fun isWellFormed(code: String): Boolean =
+            code.length == CODE_LENGTH && code.all { it in '0'..'9' }
+    }
+}
+=== FILE core/domain/src/main/kotlin/id/nggr/familycontrol/domain/SecureReset.kt
+package id.nggr.familycontrol.domain
+
+/** Backend and local clean-up needed before an installation may change its role. */
+interface ResetGateway {
+    /** For a child device, checks the approval code that the guardian generated. */
+    suspend fun isAuthorized(session: SessionState.Active, approvalCode: String): Boolean
+
+    /** Ends running sessions and revokes the device credential. Must be safe to repeat. */
+    suspend fun revoke(session: SessionState.Active): Result<Unit>
+
+    /** Deletes all data stored for the role on this phone. */
+    suspend fun clearRoleData(session: SessionState.Active): Result<Unit>
+}
+
+enum class ResetResult { DONE, NOT_AUTHORIZED, REVOKE_FAILED, CLEAR_FAILED }
+
+/**
+ * The only way out of an active role.
+ *
+ * Access is revoked first. If that fails the enrollment is kept, so a phone can never look
+ * unlinked while its old credential still works.
+ */
+class SecureReset(private val gateway: ResetGateway, private val store: SessionStore) {
+    suspend fun run(session: SessionState.Active, approvalCode: String): ResetResult {
+        if (!gateway.isAuthorized(session, approvalCode)) return ResetResult.NOT_AUTHORIZED
+        if (gateway.revoke(session).isFailure) return ResetResult.REVOKE_FAILED
+        if (gateway.clearRoleData(session).isFailure) return ResetResult.CLEAR_FAILED
+        store.save(SessionState.ChoosingRole)
+        return ResetResult.DONE
+    }
+}
+=== FILE core/domain/src/test/kotlin/id/nggr/familycontrol/domain/SessionAndNavigationTest.kt
+package id.nggr.familycontrol.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionAndNavigationTest {
+    private val binding = DeviceBinding("family-1", "principal-1", "Demo")
+    private val parent = SessionState.Active(Role.PARENT, binding)
+    private val child = SessionState.Active(Role.CHILD, binding)
+
+    @Test
+    fun `happy path reaches active only after enrollment`() {
+        val onboarding = SessionState.ChoosingRole.reduce(SessionEvent.PickRole(Role.CHILD))!!
+        val enrolling = onboarding.reduce(SessionEvent.AcceptDisclosure)!!
+        assertEquals(SessionState.Enrolling(Role.CHILD), enrolling)
+        assertEquals(child, enrolling.reduce(SessionEvent.Enrolled(Role.CHILD, binding)))
+    }
+
+    @Test
+    fun `picking a role opens no role screen`() {
+        val states = listOf(
+            SessionState.ChoosingRole,
+            SessionState.Onboarding(Role.PARENT),
+            SessionState.Enrolling(Role.PARENT),
+        )
+        for (state in states) for (destination in Destination.entries) {
+            assertFalse("$state $destination", AccessGuard.canOpen(state, destination))
+        }
+    }
+
+    @Test
+    fun `enrollment for the other role is rejected`() {
+        assertNull(
+            SessionState.Enrolling(Role.CHILD).reduce(SessionEvent.Enrolled(Role.PARENT, binding)),
+        )
+    }
+
+    @Test
+    fun `disclosure cannot be skipped`() {
+        assertNull(SessionState.ChoosingRole.reduce(SessionEvent.Enrolled(Role.PARENT, binding)))
+        assertNull(
+            SessionState.Onboarding(Role.PARENT)
+                .reduce(SessionEvent.Enrolled(Role.PARENT, binding)),
+        )
+    }
+
+    @Test
+    fun `active role cannot be changed by any event`() {
+        val events = listOf(
+            SessionEvent.PickRole(Role.PARENT),
+            SessionEvent.AcceptDisclosure,
+            SessionEvent.BackToRolePicker,
+            SessionEvent.Enrolled(Role.PARENT, binding),
+        )
+        for (event in events) assertNull(child.reduce(event))
+    }
+
+    @Test
+    fun `each role opens exactly its own destinations`() {
+        for (destination in Destination.entries) {
+            assertEquals(destination.role == Role.PARENT, AccessGuard.canOpen(parent, destination))
+            assertEquals(destination.role == Role.CHILD, AccessGuard.canOpen(child, destination))
+        }
+    }
+
+    @Test
+    fun `child navigation ignores parent destinations`() {
+        val start = NavStack.startFor(Role.CHILD)
+        assertEquals(start, start.open(child, Destination.PARENT_RULES))
+    }
+
+    @Test
+    fun `tabs do not pile up and back returns home`() {
+        val stack = NavStack.startFor(Role.PARENT)
+            .open(parent, Destination.PARENT_ACTIVITY)
+            .open(parent, Destination.PARENT_SETTINGS)
+            .open(parent, Destination.PARENT_PRIVACY)
+        assertEquals(Destination.PARENT_SETTINGS, stack.back().current)
+        assertEquals(Destination.PARENT_HOME, stack.back().back().current)
+        assertFalse(stack.back().back().back().canGoBack)
+    }
+
+    @Test
+    fun `restoring a stack of the other role falls back to home`() {
+        val saved = listOf(Destination.PARENT_HOME, Destination.PARENT_RULES)
+        assertEquals(NavStack.startFor(Role.CHILD), NavStack.restore(child, saved))
+        assertEquals(saved, NavStack.restore(parent, saved).entries)
+        assertTrue(Destination.tabsOf(Role.CHILD).size == 3)
+    }
+}
+=== FILE core/domain/src/test/kotlin/id/nggr/familycontrol/domain/UsageAndPolicyTest.kt
+package id.nggr.familycontrol.domain
+
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UsageAndPolicyTest {
+    private val today = LocalDate.of(2026, 12, 29)
+
+    private fun day(date: LocalDate, vararg minutes: Pair<String, Long>) = UsageDay(
+        date,
+        minutes.map { (name, value) -> AppUsage("demo.$name", name, Duration.ofMinutes(value)) },
+    )
+
+    @Test
+    fun `missing days stay missing and do not lower the average`() {
+        val report = UsageReport.lastSevenDays(
+            today,
+            listOf(day(today, "a" to 60), day(today.minusDays(3), "a" to 120)),
+        )
+        assertEquals(7, report.days.size)
+        assertEquals(2, report.days.count { it.usage != null })
+        assertEquals(Duration.ofMinutes(90), report.dailyAverage)
+    }
+
+    @Test
+    fun `duplicate upload replaces instead of adding`() {
+        val report = UsageReport.lastSevenDays(
+            today,
+            listOf(day(today, "a" to 60), day(today, "a" to 75)),
+        )
+        assertEquals(Duration.ofMinutes(75), report.today?.total)
+    }
+
+    @Test
+    fun `days outside the window are ignored`() {
+        val old = day(today.minusDays(7), "a" to 60)
+        val future = day(today.plusDays(1), "a" to 60)
+        val report = UsageReport.lastSevenDays(today, listOf(old, future))
+        assertFalse(report.hasAnyData)
+        assertNull(report.dailyAverage)
+        assertNull(report.today)
+    }
+
+    @Test
+    fun `apps are summed over days and sorted`() {
+        val report = UsageReport.lastSevenDays(
+            today,
+            listOf(
+                day(today, "a" to 10, "b" to 30),
+                day(today.minusDays(1), "a" to 45),
+            ),
+        )
+        assertEquals(listOf("a", "b"), report.byApp.map { it.displayName })
+        assertEquals(Duration.ofMinutes(55), report.byApp.first().foreground)
+    }
+
+    @Test
+    fun `freshness never claims offline`() {
+        val now = Instant.parse("2026-12-29T07:00:00Z")
+        assertEquals(Freshness.UNKNOWN, Freshness.of(null, now))
+        assertEquals(Freshness.UNKNOWN, Freshness.of(now.plusSeconds(60), now))
+        assertEquals(Freshness.RECENT, Freshness.of(now.minus(Freshness.RECENT_LIMIT), now))
+        assertEquals(
+            Freshness.DELAYED,
+            Freshness.of(now.minus(Freshness.RECENT_LIMIT).minusSeconds(1), now),
+        )
+    }
+
+    @Test
+    fun `bedtime across midnight`() {
+        val window = BedtimeWindow(LocalTime.of(21, 0), LocalTime.of(5, 30))
+        assertTrue(LocalTime.of(21, 0) in window)
+        assertTrue(LocalTime.MIDNIGHT in window)
+        assertFalse(LocalTime.of(5, 30) in window)
+        assertFalse(LocalTime.NOON in window)
+    }
+
+    @Test
+    fun `bedtime within one day`() {
+        val window = BedtimeWindow(LocalTime.of(13, 0), LocalTime.of(15, 0))
+        assertTrue(LocalTime.of(14, 0) in window)
+        assertFalse(LocalTime.of(22, 0) in window)
+    }
+
+    @Test
+    fun `policy evaluation`() {
+        val policy = FamilyPolicy(1, Duration.ofMinutes(120), null)
+        val noon = LocalTime.NOON
+        assertEquals(
+            Duration.ofMinutes(30),
+            policy.evaluate(Duration.ofMinutes(90), noon).remaining,
+        )
+        assertTrue(policy.evaluate(Duration.ofMinutes(150), noon).limitReached)
+        // Unknown usage must not be reported as "limit not reached, everything left".
+        assertNull(policy.evaluate(null, noon).remaining)
+        assertFalse(policy.evaluate(null, noon).limitReached)
+    }
+
+    @Test
+    fun `invalid policies are rejected`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            FamilyPolicy(1, Duration.ofMinutes(5), null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BedtimeWindow(LocalTime.NOON, LocalTime.NOON)
+        }
+    }
+}
+=== FILE core/domain/src/test/kotlin/id/nggr/familycontrol/domain/InvitationAndResetTest.kt
+package id.nggr.familycontrol.domain
+
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+private class MovableClock(var now: Instant) : Clock() {
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+
+    override fun withZone(zone: ZoneId): Clock = this
+
+    override fun instant(): Instant = now
+}
+
+class InvitationAndResetTest {
+    private val clock = MovableClock(Instant.parse("2026-12-29T07:00:00Z"))
+    private val ledger = InvitationLedger(clock)
+
+    @Test
+    fun `invitation works once`() {
+        ledger.issue("123456", "Ibu")
+        assertEquals(InvitationCheck.Valid("Ibu"), ledger.check("123456"))
+        assertEquals(InvitationCheck.Valid("Ibu"), ledger.redeem("123456"))
+        assertEquals(InvitationCheck.Invalid, ledger.redeem("123456"))
+    }
+
+    @Test
+    fun `invitation expires`() {
+        ledger.issue("123456", "Ibu")
+        clock.now += Duration.ofMinutes(10)
+        assertEquals(InvitationCheck.Expired, ledger.redeem("123456"))
+    }
+
+    @Test
+    fun `guessing is locked even for the right code`() {
+        ledger.issue("123456", "Ibu")
+        repeat(5) { assertEquals(InvitationCheck.Invalid, ledger.check("00000$it")) }
+        assertEquals(InvitationCheck.TooManyAttempts, ledger.check("123456"))
+    }
+
+    @Test
+    fun `code format`() {
+        assertFalse(InvitationLedger.isWellFormed("12345"))
+        assertFalse(InvitationLedger.isWellFormed("12345a"))
+        assertFalse(InvitationLedger.isWellFormed("\u0661\u0662\u0663\u0664\u0665\u0666"))
+    }
+
+    private class FakeStore(initial: SessionState) : SessionStore {
+        override val state = MutableStateFlow(initial)
+
+        override suspend fun save(state: SessionState) {
+            this.state.value = state
+        }
+    }
+
+    private class FakeGateway(
+        val authorized: Boolean = true,
+        val revokeOk: Boolean = true,
+        val clearOk: Boolean = true,
+    ) : ResetGateway {
+        val calls = mutableListOf<String>()
+
+        private fun step(name: String, ok: Boolean): Result<Unit> {
+            calls += name
+            return if (ok) Result.success(Unit) else Result.failure(IllegalStateException(name))
+        }
+
+        override suspend fun isAuthorized(session: SessionState.Active, approvalCode: String) =
+            authorized
+
+        override suspend fun revoke(session: SessionState.Active) = step("revoke", revokeOk)
+
+        override suspend fun clearRoleData(session: SessionState.Active) = step("clear", clearOk)
+    }
+
+    private val active = SessionState.Active(Role.CHILD, DeviceBinding("f", "p", "n"))
+
+    private fun reset(gateway: FakeGateway, store: FakeStore) =
+        runBlocking { SecureReset(gateway, store).run(active, "code") }
+
+    @Test
+    fun `reset revokes before clearing and then forgets the role`() {
+        val store = FakeStore(active)
+        val gateway = FakeGateway()
+        assertEquals(ResetResult.DONE, reset(gateway, store))
+        assertEquals(listOf("revoke", "clear"), gateway.calls)
+        assertEquals(SessionState.ChoosingRole, store.state.value)
+    }
+
+    @Test
+    fun `any failed step keeps the enrollment`() {
+        val cases = mapOf(
+            FakeGateway(authorized = false) to ResetResult.NOT_AUTHORIZED,
+            FakeGateway(revokeOk = false) to ResetResult.REVOKE_FAILED,
+            FakeGateway(clearOk = false) to ResetResult.CLEAR_FAILED,
+        )
+        for ((gateway, expected) in cases) {
+            val store = FakeStore(active)
+            assertEquals(expected, reset(gateway, store))
+            assertEquals(active, store.state.value)
+        }
+    }
+
+    @Test
+    fun `unauthorized reset touches nothing`() {
+        val gateway = FakeGateway(authorized = false)
+        reset(gateway, FakeStore(active))
+        assertEquals(emptyList<String>(), gateway.calls)
+    }
+}
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/FamilyApp.kt
+package id.nggr.familycontrol
+
+import android.app.Application
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.preferencesDataStoreFile
+import id.nggr.familycontrol.data.DataStoreSessionStore
+import id.nggr.familycontrol.domain.BackendServices
+import id.nggr.familycontrol.domain.SessionStore
+import kotlinx.coroutines.flow.StateFlow
+
+/** Example states a demo build can show. Production builds have no [DemoControls]. */
+enum class DemoScenario { NORMAL, LOADING, EMPTY, PERMISSION_MISSING, OFFLINE, FAILED }
+
+interface DemoControls {
+    val invitationCode: String
+    val approvalCode: String
+    val scenario: StateFlow<DemoScenario>
+
+    fun select(scenario: DemoScenario)
+}
+
+/** Each environment source set (demo, prod) provides exactly one `createEnvironment()`. */
+class AppEnvironment(val name: String, val services: BackendServices, val demo: DemoControls?)
+
+/** Small explicit dependency container. */
+class FamilyApp : Application() {
+    val environment: AppEnvironment by lazy { createEnvironment() }
+
+    val sessionStore: SessionStore by lazy {
+        DataStoreSessionStore(
+            PreferenceDataStoreFactory.create { preferencesDataStoreFile("session") },
+            environment.name,
+        )
+    }
+}
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/data/DataStoreSessionStore.kt
+package id.nggr.familycontrol.data
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import id.nggr.familycontrol.domain.DeviceBinding
+import id.nggr.familycontrol.domain.Role
+import id.nggr.familycontrol.domain.SessionState
+import id.nggr.familycontrol.domain.SessionStore
+import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+
+/**
+ * Remembers the lifecycle state between launches. Holds no secrets.
+ *
+ * State written by another environment is ignored, so a demo enrollment can never carry over
+ * into a production build installed on top of it. Unreadable state falls back to role picking.
+ */
+class DataStoreSessionStore(
+    private val dataStore: DataStore<Preferences>,
+    private val environment: String,
+) : SessionStore {
+    override val state: Flow<SessionState> = dataStore.data
+        .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
+        .map(::read)
+
+    override suspend fun save(state: SessionState) {
+        dataStore.edit { prefs ->
+            prefs.clear()
+            prefs[ENVIRONMENT] = environment
+            when (state) {
+                SessionState.ChoosingRole -> Unit
+                is SessionState.Onboarding -> prefs.put(STAGE_ONBOARDING, state.role)
+                is SessionState.Enrolling -> prefs.put(STAGE_ENROLLING, state.role)
+                is SessionState.Active -> {
+                    prefs.put(STAGE_ACTIVE, state.role)
+                    prefs[FAMILY] = state.binding.familyId
+                    prefs[PRINCIPAL] = state.binding.principalId
+                    prefs[NAME] = state.binding.displayName
+                }
+            }
+        }
+    }
+
+    private fun androidx.datastore.preferences.core.MutablePreferences.put(
+        stage: String,
+        role: Role,
+    ) {
+        this[STAGE] = stage
+        this[ROLE] = role.name
+    }
+
+    private fun read(prefs: Preferences): SessionState {
+        if (prefs[ENVIRONMENT] != environment) return SessionState.ChoosingRole
+        val role = Role.entries.find { it.name == prefs[ROLE] } ?: return SessionState.ChoosingRole
+        return when (prefs[STAGE]) {
+            STAGE_ONBOARDING -> SessionState.Onboarding(role)
+            STAGE_ENROLLING -> SessionState.Enrolling(role)
+            STAGE_ACTIVE -> {
+                val family = prefs[FAMILY] ?: return SessionState.ChoosingRole
+                val principal = prefs[PRINCIPAL] ?: return SessionState.ChoosingRole
+                SessionState.Active(role, DeviceBinding(family, principal, prefs[NAME].orEmpty()))
+            }
+            else -> SessionState.ChoosingRole
+        }
+    }
+
+    private companion object {
+        val ENVIRONMENT = stringPreferencesKey("environment")
+        val STAGE = stringPreferencesKey("stage")
+        val ROLE = stringPreferencesKey("role")
+        val FAMILY = stringPreferencesKey("family_id")
+        val PRINCIPAL = stringPreferencesKey("principal_id")
+        val NAME = stringPreferencesKey("display_name")
+        const val STAGE_ONBOARDING = "onboarding"
+        const val STAGE_ENROLLING = "enrolling"
+        const val STAGE_ACTIVE = "active"
+    }
+}
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/Controllers.kt
+package id.nggr.familycontrol
+
+import id.nggr.familycontrol.domain.AuditEvent
+import id.nggr.familycontrol.domain.ChildOverview
+import id.nggr.familycontrol.domain.ChildRepository
+import id.nggr.familycontrol.domain.DeviceOverview
+import id.nggr.familycontrol.domain.FamilyPolicy
+import id.nggr.familycontrol.domain.Invitation
+import id.nggr.familycontrol.domain.Load
+import id.nggr.familycontrol.domain.ParentRepository
+import java.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/**
+ * State holder of one role. It exists only while that role is enrolled: [AppViewModel] cancels
+ * its scope on reset, so nothing of the previous role survives.
+ */
+sealed interface RoleController {
+    val clock: Clock
+    val audit: StateFlow<Load<List<AuditEvent>>>
+}
+
+private fun <T> Flow<Load<T>>.loadIn(scope: CoroutineScope): StateFlow<Load<T>> =
+    stateIn(scope, SharingStarted.WhileSubscribed(5_000), Load.Loading)
+
+class ParentController(
+    private val repository: ParentRepository,
+    override val clock: Clock,
+    private val scope: CoroutineScope,
+) : RoleController {
+    val devices: StateFlow<Load<List<DeviceOverview>>> = repository.devices().loadIn(scope)
+    override val audit = repository.auditEvents().loadIn(scope)
+
+    private val _selectedDevice = MutableStateFlow<String?>(null)
+    val selectedDevice = _selectedDevice.asStateFlow()
+
+    private val _invitation = MutableStateFlow<Invitation?>(null)
+    val invitation = _invitation.asStateFlow()
+
+    fun select(deviceId: String) {
+        _selectedDevice.value = deviceId
+    }
+
+    fun policy(deviceId: String): Flow<FamilyPolicy> = repository.policy(deviceId)
+
+    suspend fun savePolicy(deviceId: String, policy: FamilyPolicy): Boolean =
+        repository.savePolicy(deviceId, policy.copy(version = policy.version + 1)).isSuccess
+
+    fun createInvitation() {
+        scope.launch { _invitation.value = repository.createInvitation().getOrNull() }
+    }
+}
+
+class ChildController(
+    private val repository: ChildRepository,
+    override val clock: Clock,
+    private val scope: CoroutineScope,
+) : RoleController {
+    val overview: StateFlow<Load<ChildOverview>> = repository.overview().loadIn(scope)
+    override val audit = repository.auditEvents().loadIn(scope)
+
+    private val _syncFailed = MutableStateFlow(false)
+    val syncFailed = _syncFailed.asStateFlow()
+
+    fun syncNow() {
+        scope.launch { _syncFailed.value = repository.syncNow().isFailure }
+    }
+}
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/AppViewModel.kt
+package id.nggr.familycontrol
+
+import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import id.nggr.familycontrol.domain.Destination
+import id.nggr.familycontrol.domain.InvitationCheck
+import id.nggr.familycontrol.domain.NavStack
+import id.nggr.familycontrol.domain.ResetResult
+import id.nggr.familycontrol.domain.SecureReset
+import id.nggr.familycontrol.domain.SessionEvent
+import id.nggr.familycontrol.domain.SessionState
+import id.nggr.familycontrol.domain.SessionStore
+import id.nggr.familycontrol.domain.reduce
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+
+/** Progress of the form on screen: enrollment or reset. */
+data class FormStatus(
+    val busy: Boolean = false,
+    @param:StringRes val error: Int? = null,
+    val guardianName: String? = null,
+)
+
+data class AppUi(
+    /** Null until the stored state has been read. */
+    val session: SessionState? = null,
+    val controller: RoleController? = null,
+    val nav: NavStack? = null,
+    val form: FormStatus = FormStatus(),
+)
+
+class AppViewModel(
+    private val environment: AppEnvironment,
+    private val store: SessionStore,
+    private val saved: SavedStateHandle,
+) : ViewModel() {
+    private val services = environment.services
+    private val _ui = MutableStateFlow(AppUi())
+    val ui = _ui.asStateFlow()
+
+    val canEnroll: Boolean get() = services.isConfigured
+    val demo: DemoControls? get() = environment.demo
+
+    private var roleScope: CoroutineScope? = null
+
+    init {
+        viewModelScope.launch { store.state.collect(::onSession) }
+    }
+
+    private fun onSession(session: SessionState) {
+        if (session == _ui.value.session) return
+        roleScope?.cancel()
+        roleScope = null
+        if (session !is SessionState.Active) {
+            saved.remove<ArrayList<String>>(NAV_KEY)
+            _ui.value = AppUi(session)
+            return
+        }
+        val scope = CoroutineScope(
+            viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext.job),
+        )
+        roleScope = scope
+        val controller = services.parent(session)?.let { ParentController(it, services.clock, scope) }
+            ?: services.child(session)?.let { ChildController(it, services.clock, scope) }
+        val savedNav = saved.get<ArrayList<String>>(NAV_KEY).orEmpty()
+            .mapNotNull { name -> Destination.entries.find { it.name == name } }
+        _ui.value = AppUi(session, controller, NavStack.restore(session, savedNav))
+    }
+
+    fun send(event: SessionEvent) {
+        val next = _ui.value.session?.reduce(event) ?: return
+        viewModelScope.launch { store.save(next) }
+    }
+
+    fun open(destination: Destination) = navigate { session, nav -> nav.open(session, destination) }
+
+    fun back() = navigate { _, nav -> nav.back() }
+
+    private fun navigate(change: (SessionState, NavStack) -> NavStack) {
+        _ui.update { ui ->
+            val session = ui.session ?: return
+            val nav = change(session, ui.nav ?: return)
+            saved[NAV_KEY] = ArrayList(nav.entries.map { it.name })
+            ui.copy(nav = nav, form = FormStatus())
+        }
+    }
+
+    fun signInGuardian() = submit {
+        enroll(services.enrollment.signInGuardian())
+    }
+
+    fun checkInvitation(code: String) = submit {
+        when (val check = services.enrollment.inspectInvitation(code)) {
+            is InvitationCheck.Valid -> FormStatus(guardianName = check.guardianName)
+            InvitationCheck.Invalid -> FormStatus(error = R.string.pair_invalid)
+            InvitationCheck.Expired -> FormStatus(error = R.string.pair_expired)
+            InvitationCheck.TooManyAttempts -> FormStatus(error = R.string.pair_locked)
+        }
+    }
+
+    fun acceptInvitation(code: String) = submit {
+        enroll(services.enrollment.acceptInvitation(code))
+    }
+
+    fun clearForm() = _ui.update { it.copy(form = FormStatus()) }
+
+    fun reset(approvalCode: String) = submit {
+        val session = _ui.value.session as? SessionState.Active ?: return@submit FormStatus()
+        when (SecureReset(services.resetGateway, store).run(session, approvalCode)) {
+            ResetResult.DONE -> FormStatus()
+            ResetResult.NOT_AUTHORIZED -> FormStatus(error = R.string.reset_unauthorized)
+            ResetResult.REVOKE_FAILED -> FormStatus(error = R.string.reset_revoke_failed)
+            ResetResult.CLEAR_FAILED -> FormStatus(error = R.string.reset_clear_failed)
+        }
+    }
+
+    private suspend fun enroll(result: Result<SessionEvent.Enrolled>): FormStatus {
+        val next = result.getOrNull()?.let { _ui.value.session?.reduce(it) }
+            ?: return FormStatus(error = R.string.enroll_failed)
+        store.save(next)
+        return FormStatus()
+    }
+
+    private fun submit(action: suspend () -> FormStatus) {
+        if (_ui.value.form.busy) return
+        _ui.update { it.copy(form = it.form.copy(busy = true, error = null)) }
+        viewModelScope.launch {
+            val status = action()
+            _ui.update { it.copy(form = status) }
+        }
+    }
+
+    companion object {
+        private const val NAV_KEY = "nav"
+
+        val Factory = viewModelFactory {
+            initializer {
+                val app = this[APPLICATION_KEY] as FamilyApp
+                AppViewModel(app.environment, app.sessionStore, createSavedStateHandle())
+            }
+        }
+    }
+}
+=== FILE app/src/main/kotlin/id/nggr/familycontrol/MainActivity.kt
+package id.nggr.familycontrol
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import id.nggr.familycontrol.ui.FamilyGuardApp
+import id.nggr.familycontrol.ui.FamilyGuardTheme
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: AppViewModel by viewModels { AppViewModel.Factory }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { FamilyGuardTheme { FamilyGuardApp(viewModel) } }
+    }
+}
+=== FILE app/src/prod/kotlin/id/nggr/familycontrol/Environment.kt
+package id.nggr.familycontrol
+
+import id.nggr.familycontrol.domain.BackendServices
+import id.nggr.familycontrol.domain.EnrollmentGateway
+import id.nggr.familycontrol.domain.InvitationCheck
+import id.nggr.familycontrol.domain.ResetGateway
+import id.nggr.familycontrol.domain.SessionEvent
+import id.nggr.familycontrol.domain.SessionState
+import java.time.Clock
+
+/** Phase 2 replaces this with Firebase. Until then every operation is refused. */
+fun createEnvironment() = AppEnvironment("prod", UnconfiguredBackend, demo = null)
+
+private object UnconfiguredBackend : BackendServices, EnrollmentGateway, ResetGateway {
+    override val isConfigured = false
+    override val clock: Clock = Clock.systemDefaultZone()
+    override val enrollment: EnrollmentGateway = this
+    override val resetGateway: ResetGateway = this
+
+    override fun parent(session: SessionState) = null
+
+    override fun child(session: SessionState) = null
+
+    override suspend fun signInGuardian() = refuse<SessionEvent.Enrolled>()
+
+    override suspend fun inspectInvitation(code: String) = InvitationCheck.Invalid
+
+    override suspend fun acceptInvitation(code: String) = refuse<SessionEvent.Enrolled>()
+
+    override suspend fun isAuthorized(session: SessionState.Active, approvalCode: String) = false
+
+    override suspend fun revoke(session: SessionState.Active) = refuse<Unit>()
+
+    override suspend fun clearRoleData(session: SessionState.Active) = refuse<Unit>()
+
+    private fun <T> refuse(): Result<T> =
+        Result.failure(IllegalStateException("Backend is not configured"))
+}
+=== FILE app/src/demo/kotlin/id/nggr/familycontrol/Environment.kt
+package id.nggr.familycontrol
+
+/** Compiled only into demo builds. */
+fun createEnvironment(): AppEnvironment {
+    val backend = DemoBackend()
+    return AppEnvironment("demo", backend, demo = backend)
+}
+=== FILE app/src/demo/kotlin/id/nggr/familycontrol/DemoBackend.kt
+package id.nggr.familycontrol
+
+import id.nggr.familycontrol.domain.AppUsage
+import id.nggr.familycontrol.domain.AuditEvent
+import id.nggr.familycontrol.domain.AuditType
+import id.nggr.familycontrol.domain.BackendServices
+import id.nggr.familycontrol.domain.BedtimeWindow
+import id.nggr.familycontrol.domain.ChildOverview
+import id.nggr.familycontrol.domain.ChildRepository
+import id.nggr.familycontrol.domain.DeviceBinding
+import id.nggr.familycontrol.domain.DeviceOverview
+import id.nggr.familycontrol.domain.DeviceStatus
+import id.nggr.familycontrol.domain.EnrollmentGateway
+import id.nggr.familycontrol.domain.FamilyPolicy
+import id.nggr.familycontrol.domain.Invitation
+import id.nggr.familycontrol.domain.InvitationCheck
+import id.nggr.familycontrol.domain.InvitationLedger
+import id.nggr.familycontrol.domain.Load
+import id.nggr.familycontrol.domain.ManagementCapability
+import id.nggr.familycontrol.domain.ParentRepository
+import id.nggr.familycontrol.domain.ResetGateway
+import id.nggr.familycontrol.domain.Role
+import id.nggr.familycontrol.domain.SessionEvent
+import id.nggr.familycontrol.domain.SessionState
+import id.nggr.familycontrol.domain.UsageDay
+import id.nggr.familycontrol.domain.UsageReport
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+
+/** Synthetic, deterministic data. The clock is fixed so screens and tests never drift. */
+private object Fixtures {
+    val clock: Clock =
+        Clock.fixed(Instant.parse("2026-12-29T07:05:00Z"), ZoneId.of("Asia/Jakarta"))
+    private val today: LocalDate = LocalDate.now(clock)
+
+    const val GUARDIAN = "Ibu Demo"
+    const val NAYA = "demo-device-naya"
+    const val RAKA = "demo-device-raka"
+
+    val policy = FamilyPolicy(
+        version = 1,
+        dailyLimit = Duration.ofHours(2),
+        bedtime = BedtimeWindow(LocalTime.of(21, 0), LocalTime.of(5, 30)),
+    )
+
+    /** Minutes per app, oldest day first. Null is a day without any upload. */
+    private val minutes = listOf(
+        listOf(40, 35, 20, 10),
+        listOf(55, 20, 25, 0),
+        null,
+        listOf(35, 50, 30, 15),
+        listOf(20, 75, 45, 0),
+        listOf(45, 60, 35, 10),
+        listOf(40, 25, 15, 10),
+    )
+    private val apps = listOf("belajar", "game", "video", "baca")
+        .zip(listOf("Belajar Berhitung", "Game Balok", "Video Anak", "Buku Cerita"))
+
+    val usage = UsageReport.lastSevenDays(
+        today,
+        minutes.mapIndexedNotNull { index, day ->
+            day?.let {
+                UsageDay(
+                    today.minusDays(6L - index),
+                    apps.zip(it).filter { (_, value) -> value > 0 }.map { (app, value) ->
+                        AppUsage("demo.${app.first}", app.second, Duration.ofMinutes(value.toLong()))
+                    },
+                )
+            }
+        },
+    )
+
+    fun ago(minutes: Long): Instant = clock.instant().minus(Duration.ofMinutes(minutes))
+
+    val audit = listOf(
+        AuditEvent("1", AuditType.POLICY_CHANGED, GUARDIAN, ago(180)),
+        AuditEvent("2", AuditType.SHARING_DECLINED, "Naya", ago(1_500)),
+        AuditEvent("3", AuditType.SHARING_REQUESTED, GUARDIAN, ago(1_501)),
+        AuditEvent("4", AuditType.DEVICE_PAIRED, GUARDIAN, ago(8_700)),
+    )
+}
+
+class DemoBackend : BackendServices, DemoControls, EnrollmentGateway, ResetGateway {
+    override val isConfigured = true
+    override val clock: Clock = Fixtures.clock
+    override val enrollment: EnrollmentGateway = this
+    override val resetGateway: ResetGateway = this
+
+    override val invitationCode = "482913"
+    override val approvalCode = "246810"
+    private val expiredCode = "111111"
+
+    private val _scenario = MutableStateFlow(DemoScenario.NORMAL)
+    override val scenario = _scenario.asStateFlow()
+
+    private val policies = MutableStateFlow(
+        mapOf(Fixtures.NAYA to Fixtures.policy, Fixtures.RAKA to FamilyPolicy(0, null, null)),
+    )
+    private val childSync = MutableStateFlow(Fixtures.ago(12))
+    private val ledger = InvitationLedger(Clock.systemUTC())
+
+    init {
+        issueDemoCodes()
+    }
+
+    private fun issueDemoCodes() {
+        ledger.issue(invitationCode, Fixtures.GUARDIAN, Duration.ofDays(365))
+        ledger.issue(expiredCode, Fixtures.GUARDIAN, Duration.ZERO)
+    }
+
+    override fun select(scenario: DemoScenario) {
+        _scenario.value = scenario
+    }
+
+    override suspend fun signInGuardian() = Result.success(enrolled(Role.PARENT, Fixtures.GUARDIAN))
+
+    override suspend fun inspectInvitation(code: String) = ledger.check(code)
+
+    override suspend fun acceptInvitation(code: String): Result<SessionEvent.Enrolled> =
+        if (ledger.redeem(code) is InvitationCheck.Valid) {
+            Result.success(enrolled(Role.CHILD, "Naya"))
+        } else {
+            Result.failure(IllegalStateException("Invitation rejected"))
+        }
+
+    private fun enrolled(role: Role, name: String) = SessionEvent.Enrolled(
+        role,
+        DeviceBinding("demo-family", "demo-${role.name.lowercase()}", name),
+    )
+
+    override suspend fun isAuthorized(session: SessionState.Active, approvalCode: String) =
+        session.role == Role.PARENT || approvalCode == this.approvalCode
+
+    override suspend fun revoke(session: SessionState.Active): Result<Unit> =
+        if (scenario.value == DemoScenario.OFFLINE) offline() else Result.success(Unit)
+
+    override suspend fun clearRoleData(session: SessionState.Active): Result<Unit> {
+        policies.value = mapOf(
+            Fixtures.NAYA to Fixtures.policy,
+            Fixtures.RAKA to FamilyPolicy(0, null, null),
+        )
+        childSync.value = Fixtures.ago(12)
+        issueDemoCodes()
+        return Result.success(Unit)
+    }
+
+    private fun <T> offline(): Result<T> = Result.failure(IllegalStateException("Demo offline"))
+
+    override fun parent(session: SessionState): ParentRepository? =
+        DemoParent().takeIf { (session as? SessionState.Active)?.role == Role.PARENT }
+
+    override fun child(session: SessionState): ChildRepository? =
+        DemoChild().takeIf { (session as? SessionState.Active)?.role == Role.CHILD }
+
+    private fun <T> T.under(scenario: DemoScenario): Load<T> = when (scenario) {
+        DemoScenario.NORMAL, DemoScenario.PERMISSION_MISSING -> Load.Ready(this)
+        DemoScenario.LOADING -> Load.Loading
+        DemoScenario.EMPTY -> Load.Empty
+        DemoScenario.OFFLINE -> Load.Offline(this)
+        DemoScenario.FAILED -> Load.Failed
+    }
+
+    private fun usageUnder(scenario: DemoScenario): Load<UsageReport> =
+        if (scenario == DemoScenario.PERMISSION_MISSING) {
+            Load.PermissionMissing
+        } else {
+            Load.Ready(Fixtures.usage)
+        }
+
+    private inner class DemoParent : ParentRepository {
+        override fun devices(): Flow<Load<List<DeviceOverview>>> = scenario.map { scenario ->
+            listOf(
+                DeviceOverview(
+                    DeviceStatus(Fixtures.NAYA, "Naya", "Android 15", 68, Fixtures.ago(12)),
+                    usageUnder(scenario),
+                ),
+                // Second child: permission not granted and a late sync.
+                DeviceOverview(
+                    DeviceStatus(Fixtures.RAKA, "Raka", "Android 13", null, Fixtures.ago(320)),
+                    Load.PermissionMissing,
+                ),
+            ).under(scenario)
+        }
+
+        override fun policy(deviceId: String): Flow<FamilyPolicy> =
+            policies.map { it.getValue(deviceId) }
+
+        override suspend fun savePolicy(deviceId: String, policy: FamilyPolicy): Result<Unit> {
+            if (scenario.value == DemoScenario.OFFLINE) return offline()
+            if (deviceId !in policies.value) {
+                return Result.failure(IllegalArgumentException("Unknown device"))
+            }
+            policies.update { it + (deviceId to policy) }
+            return Result.success(Unit)
+        }
+
+        override fun auditEvents() = scenario.map { Fixtures.audit.under(it) }
+
+        override suspend fun createInvitation(): Result<Invitation> {
+            if (scenario.value == DemoScenario.OFFLINE) return offline()
+            issueDemoCodes()
+            return Result.success(
+                Invitation(
+                    invitationCode,
+                    Fixtures.GUARDIAN,
+                    clock.instant() + Duration.ofMinutes(10),
+                ),
+            )
+        }
+    }
+
+    private inner class DemoChild : ChildRepository {
+        override fun overview(): Flow<Load<ChildOverview>> =
+            combine(scenario, policies, childSync) { scenario, policies, sync ->
+                ChildOverview(
+                    guardianName = Fixtures.GUARDIAN,
+                    lastSync = sync,
+                    policy = policies.getValue(Fixtures.NAYA),
+                    capability = ManagementCapability.UNMANAGED,
+                    usage = usageUnder(scenario),
+                ).under(scenario)
+            }
+
+        override fun auditEvents() = scenario.map { Fixtures.audit.under(it) }
+
+        override suspend fun syncNow(): Result<Unit> {
+            if (scenario.value == DemoScenario.OFFLINE) return offline()
+            childSync.value = clock.instant()
+            return Result.success(Unit)
+        }
+    }
+}
