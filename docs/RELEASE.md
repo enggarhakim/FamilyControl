@@ -12,6 +12,6 @@ Each CI run creates a new debug key, so a newer debug APK may not install over a
 - [ ] R8 enabled and the shrunk build tested
 - [ ] Items in [PRIVACY.md](PRIVACY.md) completed
 - [ ] Target API re-checked against current Google Play rules
-- [ ] A licence chosen for this public repository
+- [x] A licence chosen for this public repository (Apache 2.0 with `NOTICE`)
 
 Nothing is deployed, published or signed without the owner's approval. Firebase Cloud Functions need the paid Blaze plan, and a TURN server for Phase 4 has bandwidth costs. Check both prices before activation.
