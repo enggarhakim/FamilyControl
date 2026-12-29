@@ -1,50 +1,134 @@
 # Family Guard
 
-Open, consent-based family supervision for Android. One APK contains both roles: **Orang Tua** (parent) and **Anak** (child). The role is chosen on first launch and access is only granted by enrollment.
+[![CI](https://github.com/enggarhakim/FamilyControl/actions/workflows/ci.yml/badge.svg)](https://github.com/enggarhakim/FamilyControl/actions/workflows/ci.yml)
+[![Lisensi: Apache 2.0](https://img.shields.io/badge/lisensi-Apache%202.0-blue.svg)](LICENSE)
 
-**Current state: demo.** The downloadable app shows labelled sample data. It requests no Android permissions, reads no usage data and sends nothing to the internet. Google sign-in, pairing and the server (Phase 2) are written and tested in an emulator, but not deployed. See [docs/STATUS.md](docs/STATUS.md).
+Family Guard adalah aplikasi Android sumber terbuka untuk mendampingi anak memakai HP. Pendampingan dilakukan secara terbuka: anak tahu bahwa aplikasi ini terpasang, siapa yang terhubung, dan data apa yang dibagikan.
 
-![Demo screens](docs/screenshots/overview.png)
+Satu APK memuat dua peran, yaitu **Orang Tua** dan **Anak**. Peran dipilih saat aplikasi pertama kali dibuka, tetapi akses baru diberikan setelah orang tua masuk ke akunnya atau HP anak dihubungkan dengan kode undangan.
 
-| | |
+> [!IMPORTANT]
+> **Proyek ini masih berupa demo.** Semua data di aplikasi hanya contoh. Versi demo tidak meminta izin Android, tidak membaca data pemakaian HP, dan tidak mengirim apa pun ke internet. Fitur masuk dengan Google, penghubungan HP, dan server sudah ditulis dan lulus uji otomatis, tetapi belum dipasang di server sungguhan dan belum diuji di HP fisik. Rinciannya ada di [status proyek](docs/STATUS.md).
+
+![Kumpulan tangkapan layar versi demo Family Guard](docs/screenshots/overview.png)
+
+## Yang bisa dicoba di versi demo
+
+**Sebagai orang tua**
+
+- Melihat contoh ringkasan pemakaian HP hari ini, selama 7 hari terakhir, dan per aplikasi.
+- Mengatur batas harian dan waktu istirahat malam. Aturan ini hanya pengingat dan tidak memblokir aplikasi.
+- Melihat daftar HP yang terhubung, membuat kode persetujuan, dan mencabut akses HP anak.
+
+**Sebagai anak**
+
+- Melihat ringkasan pemakaian dan aturan yang berlaku.
+- Memeriksa data yang dibagikan kepada orang tua dan data yang tidak pernah diambil.
+
+Pembacaan data pemakaian yang sebenarnya, berbagi layar, dan bantuan jarak jauh belum tersedia. Tahap pengembangannya dapat dibaca di [rencana pengembangan](docs/IMPLEMENTATION_PLAN.md).
+
+## Mengunduh APK
+
+APK demo dibuat otomatis setiap kali ada perubahan di cabang `main`.
+
+1. Masuk ke akun GitHub Anda.
+2. Buka [halaman CI](https://github.com/enggarhakim/FamilyControl/actions/workflows/ci.yml?query=branch%3Amain), lalu pilih proses terbaru yang bertanda centang hijau.
+3. Pada bagian **Artifacts**, unduh `family-guard-debug-apk`.
+4. Ekstrak berkas ZIP tersebut untuk mendapatkan `app-demo-debug.apk`.
+
+Aplikasi ini membutuhkan Android 8.0 (API 26) atau yang lebih baru. Jika APK terbaru gagal dipasang, hapus dulu versi lamanya karena setiap APK demo ditandatangani dengan kunci yang berbeda.
+
+## Mencoba di dua HP
+
+1. Salin `app-demo-debug.apk` ke kedua HP, lalu pasang. Android akan meminta Anda mengizinkan pemasangan aplikasi dari sumber tersebut.
+2. Di HP pertama, pilih **Saya Orang Tua**, setujui penjelasannya, lalu ketuk **Masuk dengan akun demo**.
+3. Di HP kedua, pilih **Saya Anak**, setujui penjelasannya, lalu masukkan kode undangan demo.
+4. Ketuk **Ubah keadaan** pada bilah kuning untuk melihat tampilan saat data lengkap, sedang dimuat, kosong, gagal dimuat, tanpa izin, atau tanpa koneksi.
+5. Untuk mengganti peran, pilih **Lepas tautan dan ganti peran**. HP anak memerlukan kode persetujuan dari orang tua.
+
+| Kode demo | Kegunaan |
 |---|---|
-| Application ID | `id.nggr.familycontrol` |
-| Android | 8.0 (API 26) and newer, target API 36 |
-| Stack | Kotlin, Jetpack Compose, Material 3, coroutines, DataStore |
+| `482913` | Kode undangan untuk menghubungkan HP anak |
+| `111111` | Contoh kode undangan yang sudah kedaluwarsa |
+| `246810` | Kode persetujuan untuk melepas tautan HP anak |
 
-## Get the APK
+Pada versi demo, kedua HP tidak benar-benar terhubung satu sama lain. Untuk menghubungkannya diperlukan server yang disiapkan menurut [panduan server](docs/BACKEND_SETUP.md).
 
-Every push to `main` builds it. Open **Actions > CI > latest run > Artifacts** (sign in to GitHub first) and download `family-guard-debug-apk`. The ZIP contains `app-demo-debug.apk`.
+## Privasi
 
-## Try it on two phones
+- Family Guard tidak dirancang untuk mengambil isi pesan, kontak, kata sandi, notifikasi, lokasi, riwayat penelusuran, berkas, kamera, atau mikrofon.
+- Aplikasi ini tidak memuat iklan atau analitik, dan data pengguna tidak dijual.
+- Tidak ada mode tersembunyi.
+- Jika fitur berbagi layar nanti tersedia, setiap sesinya harus disetujui anak lebih dahulu.
 
-1. Copy the same `app-demo-debug.apk` to both phones and install it. Android asks you to allow installs from that source.
-2. Phone 1: choose **Saya Orang Tua**, accept the disclosure, then **Masuk dengan akun demo**.
-3. Phone 2: choose **Saya Anak**, accept the disclosure, then enter the demo code `482913`. Use `111111` to see an expired code.
-4. **Ubah keadaan** in the yellow banner switches between complete, loading, empty, denied, offline and failed states.
-5. To change role, use **Lepas tautan dan ganti peran**. A child phone needs the approval code, `246810` in the demo.
+Penjelasan lengkapnya ada di dokumen [privasi](docs/PRIVACY.md) dan [keamanan](docs/SECURITY.md).
 
-The two phones are not connected to each other in the demo. That needs the server from [docs/BACKEND_SETUP.md](docs/BACKEND_SETUP.md).
+## Membangun dari kode sumber
 
-## Build locally
-
-Needs JDK 17 or newer (CI uses 21) and the Android SDK. Android Studio installs both. On Windows use `gradlew.bat`.
+Anda memerlukan JDK 17 atau yang lebih baru (CI memakai JDK 21) dan Android SDK. Keduanya tersedia melalui Android Studio. Di Windows, ganti `./gradlew` dengan `gradlew.bat`.
 
 ```bash
-./gradlew :app:assembleDemoDebug        # app/build/outputs/apk/demo/debug/app-demo-debug.apk
-./gradlew :core:domain:test             # pure rules
-./gradlew :app:testDemoDebugUnitTest    # UI flows and manifest check, no phone needed
-./gradlew :app:testProdDebugUnitTest    # server client and permission list
-./gradlew :app:lintDemoDebug
-cd backend && npm ci && npm test        # server and Firestore rules, needs Node 24 and Java 25
+git clone https://github.com/enggarhakim/FamilyControl.git
+cd FamilyControl
+./gradlew :app:assembleDemoDebug
 ```
 
-`demo` and `prod` are environments, not roles. `prod` refuses to enroll until it is configured.
+APK tersimpan di `app/build/outputs/apk/demo/debug/app-demo-debug.apk`.
 
-## Documentation
+`demo` dan `prod` adalah lingkungan aplikasi, bukan peran pengguna. Versi `prod` menolak pendaftaran selama layanannya belum dikonfigurasi.
 
-[Plan](docs/IMPLEMENTATION_PLAN.md) · [Status](docs/STATUS.md) · [Decisions](docs/DECISIONS.md) · [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Backend setup](docs/BACKEND_SETUP.md) · [Release](docs/RELEASE.md) · [References](docs/REFERENCES.md)
+### Menjalankan pengujian
 
-## License
+```bash
+./gradlew :core:domain:test             # aturan inti
+./gradlew :app:testDemoDebugUnitTest    # alur tampilan dan izin aplikasi, tanpa HP
+./gradlew :app:testProdDebugUnitTest    # klien server dan daftar izin
+./gradlew :app:lintDemoDebug            # pemeriksaan kode Android
+```
 
-[Apache License 2.0](LICENSE). You may use, change and redistribute this project, including commercially, if you keep the license and the attribution in [NOTICE](NOTICE), which names Enggar Hakim ([@enggarhakim](https://github.com/enggarhakim)) and this repository as the source.
+Pengujian server dan aturan Firestore memerlukan Node.js 24 dan Java 25:
+
+```bash
+cd backend
+npm ci
+npm test
+```
+
+## Teknologi
+
+| Bagian | Teknologi |
+|---|---|
+| Aplikasi | Kotlin, Jetpack Compose, Material 3, Coroutines, DataStore |
+| Server | Cloudflare Workers, Firebase Authentication, Cloud Firestore |
+| Target Android | API 36 |
+| ID aplikasi | `id.nggr.familycontrol` |
+
+## Struktur proyek
+
+| Folder | Isi |
+|---|---|
+| `app/` | Aplikasi Android, termasuk versi `demo` dan `prod` |
+| `core/domain/` | Aturan inti dalam Kotlin murni |
+| `backend/` | Server Cloudflare Workers, aturan Firestore, dan pengujiannya |
+| `docs/` | Dokumentasi dan tangkapan layar |
+
+## Dokumentasi
+
+Dokumen teknis berikut masih ditulis dalam bahasa Inggris.
+
+| Dokumen | Isi |
+|---|---|
+| [Status](docs/STATUS.md) | Bagian yang sudah selesai dan yang belum diuji |
+| [Rencana pengembangan](docs/IMPLEMENTATION_PLAN.md) | Tahapan proyek dan syarat setiap tahap |
+| [Arsitektur](docs/ARCHITECTURE.md) | Susunan kode, peran, dan server |
+| [Keputusan teknis](docs/DECISIONS.md) | Pilihan teknis beserta alasannya |
+| [Privasi](docs/PRIVACY.md) | Data yang disimpan, tujuannya, dan masa simpannya |
+| [Keamanan](docs/SECURITY.md) | Ancaman, pengamanan, dan keterbatasan |
+| [Pengujian](docs/TESTING.md) | Uji otomatis dan uji manual di dua HP |
+| [Panduan server](docs/BACKEND_SETUP.md) | Penyiapan Firebase dan Cloudflare |
+| [Rilis](docs/RELEASE.md) | Langkah merilis aplikasi |
+| [Referensi](docs/REFERENCES.md) | Sumber yang dipakai |
+
+## Lisensi
+
+Proyek ini memakai [Lisensi Apache 2.0](LICENSE). Anda boleh memakai, mengubah, dan menyebarluaskannya, termasuk untuk keperluan komersial, selama menyertakan lisensi dan atribusi dalam berkas [NOTICE](NOTICE). Atribusi tersebut mencantumkan Enggar Hakim ([@enggarhakim](https://github.com/enggarhakim)) dan repositori ini sebagai sumbernya.
