@@ -1,0 +1,675 @@
+=== FILE backend/worker/src/service.js
+/**
+ * Enrollment rules. Everything here runs on the server and is the only code that may create or
+ * end a family membership. Clients never write these documents.
+ *
+ * Paths
+ *   principals/{uid}              server only: which family and role a signed-in identity has
+ *   invitations/{hmac}            server only: open invitations, stored without the code
+ *   unlinkCodes/{deviceId}        server only
+ *   attempts/{key}                server only: rate limits
+ *   families/{f}                  readable by active members
+ *   families/{f}/members/{uid}    used by firestore.rules to authorize every read
+ *   families/{f}/devices/{d}      plus policies/current and auditEvents/{id}
+ */
+export const MINUTE = 60_000;
+export const LIMITS = {
+  codeValidity: 10 * MINUTE,
+  window: 15 * MINUTE,
+  failuresPerClient: 5,
+  // Bounds guessing from many addresses, and the writes that guessing can cause per day.
+  failuresOverall: 50,
+  codesPerGuardian: 20,
+  devicesPerFamily: 10,
+};
+
+export class ServiceError extends Error {
+  constructor(code, status) {
+    super(code);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const forbidden = () => new ServiceError('FORBIDDEN', 403);
+const invalidInput = () => new ServiceError('INVALID_INPUT', 400);
+
+const isCode = (value) => typeof value === 'string' && /^[0-9]{6}$/.test(value);
+const isId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{10,64}$/.test(value);
+
+function text(value, max, fallback) {
+  if (typeof value !== 'string') return fallback;
+  return value.replace(/\p{C}/gu, '').trim().slice(0, max) || fallback;
+}
+
+function randomId() {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url');
+}
+
+function randomCode() {
+  // Values above the largest multiple of a million would make some codes more likely.
+  const buffer = new Uint32Array(1);
+  do crypto.getRandomValues(buffer); while (buffer[0] >= 4_294_000_000);
+  return String(buffer[0] % 1_000_000).padStart(6, '0');
+}
+
+const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+function readPolicy(input) {
+  const { version, dailyLimitMinutes = null, bedtimeStart = null, bedtimeEnd = null } = input ?? {};
+  const limitOk = dailyLimitMinutes === null
+    || (Number.isInteger(dailyLimitMinutes) && dailyLimitMinutes >= 30 && dailyLimitMinutes <= 720);
+  const bedtimeOk = (bedtimeStart === null && bedtimeEnd === null)
+    || (TIME.test(bedtimeStart) && TIME.test(bedtimeEnd) && bedtimeStart !== bedtimeEnd);
+  if (!Number.isInteger(version) || version < 1 || !limitOk || !bedtimeOk) throw invalidInput();
+  return { version, dailyLimitMinutes, bedtimeStart, bedtimeEnd };
+}
+
+export function createService({ store, secret, mintToken, now = Date.now, newCode = randomCode }) {
+  if (typeof secret !== 'string' || secret.length < 32) throw new Error('CODE_SECRET is too short');
+  const at = (offset = 0) => new Date(now() + offset);
+  const isPast = (date) => date.getTime() <= now();
+
+  /** Six digits are easy to reverse from a plain hash, so stored keys depend on a secret. */
+  async function keyed(purpose, value) {
+    const bytes = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw', bytes.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+    );
+    const mac = await crypto.subtle.sign('HMAC', key, bytes.encode(`${purpose}:${value}`));
+    return Buffer.from(mac).toString('base64url');
+  }
+
+  async function counter(tx, key, max) {
+    const path = `attempts/${key}`;
+    const saved = await tx.get(path);
+    const current = saved && !isPast(saved.expiresAt) ? saved : null;
+    const count = current?.count ?? 0;
+    return {
+      exhausted: count >= max,
+      add() {
+        // Reaching the limit starts a full lockout period.
+        const expiresAt = !current || count + 1 >= max ? at(LIMITS.window) : current.expiresAt;
+        tx.set(path, { count: count + 1, expiresAt });
+      },
+    };
+  }
+
+  function audit(tx, familyId, deviceId, type, actor) {
+    tx.set(`families/${familyId}/devices/${deviceId}/auditEvents/${randomId()}`, {
+      type, actor, at: at(),
+    });
+  }
+
+  async function guardian(tx, user) {
+    const principal = await tx.get(`principals/${user.uid}`);
+    if (!isGoogleUser(user) || principal?.role !== 'PARENT') throw forbidden();
+    const member = await tx.get(`families/${principal.familyId}/members/${user.uid}`);
+    if (member?.status !== 'ACTIVE' || member.role !== 'PARENT') throw forbidden();
+    return principal;
+  }
+
+  /** The device must belong to the caller's own family. Other ids look like missing ones. */
+  async function ownDevice(tx, familyId, deviceId) {
+    if (!isId(deviceId)) throw invalidInput();
+    const path = `families/${familyId}/devices/${deviceId}`;
+    const device = await tx.get(path);
+    if (device?.enrollmentStatus !== 'ACTIVE') throw new ServiceError('NOT_FOUND', 404);
+    return { path, ...device };
+  }
+
+  function endMembership(tx, familyId, deviceId, principalUid, actor) {
+    tx.update(`families/${familyId}/devices/${deviceId}`, {
+      enrollmentStatus: 'REVOKED', revokedAt: at(),
+    });
+    tx.update(`families/${familyId}/members/${principalUid}`, { status: 'REVOKED' });
+    tx.delete(`unlinkCodes/${deviceId}`);
+    audit(tx, familyId, deviceId, 'DEVICE_UNLINKED', actor);
+  }
+
+  async function limitCodes(tx, uid) {
+    const issued = await counter(tx, await keyed('issue', uid), LIMITS.codesPerGuardian);
+    if (issued.exhausted) throw new ServiceError('TOO_MANY_ATTEMPTS', 429);
+    return issued;
+  }
+
+  /** Returns the result instead of throwing, because failed guesses must still be saved. */
+  async function lookup(tx, code, client) {
+    if (!isCode(code)) throw invalidInput();
+    const perClient = await counter(tx, await keyed('client', client), LIMITS.failuresPerClient);
+    const overall = await counter(tx, 'overall', LIMITS.failuresOverall);
+    if (perClient.exhausted || overall.exhausted) return { result: 'TOO_MANY_ATTEMPTS' };
+    const path = `invitations/${await keyed('invitation', code)}`;
+    const invitation = await tx.get(path);
+    if (!invitation) {
+      perClient.add();
+      overall.add();
+      return { result: 'INVALID' };
+    }
+    if (isPast(invitation.expiresAt)) return { result: 'EXPIRED' };
+    return { result: 'VALID', path, invitation };
+  }
+
+  return {
+    /** Creates the caller's own family on first use. Repeating it returns the same family. */
+    enrollGuardian: (user) => store.run(async (tx) => {
+      if (!isGoogleUser(user)) throw forbidden();
+      const existing = await tx.get(`principals/${user.uid}`);
+      if (existing) {
+        const { familyId } = await guardian(tx, user);
+        const family = await tx.get(`families/${familyId}`);
+        return { familyId, displayName: family.guardianName };
+      }
+      const familyId = randomId();
+      const guardianName = text(user.name, 60, 'Orang tua');
+      tx.create(`principals/${user.uid}`, { familyId, role: 'PARENT', invitation: null });
+      tx.create(`families/${familyId}`, { ownerUid: user.uid, guardianName, createdAt: at() });
+      tx.create(`families/${familyId}/members/${user.uid}`, {
+        role: 'PARENT', status: 'ACTIVE', createdAt: at(),
+      });
+      return { familyId, displayName: guardianName };
+    }),
+
+    createInvitation: (user) => store.run(async (tx) => {
+      const principal = await guardian(tx, user);
+      const issued = await limitCodes(tx, user.uid);
+      const family = await tx.get(`families/${principal.familyId}`);
+      let code;
+      let id;
+      for (let attempt = 0; ; attempt++) {
+        if (attempt === 5) throw new ServiceError('TRY_AGAIN', 503);
+        code = newCode();
+        id = await keyed('invitation', code);
+        const taken = await tx.get(`invitations/${id}`);
+        if (!taken || isPast(taken.expiresAt)) break;
+      }
+      // Only the newest code of a family works.
+      if (principal.invitation && principal.invitation !== id) {
+        tx.delete(`invitations/${principal.invitation}`);
+      }
+      const expiresAt = at(LIMITS.codeValidity);
+      tx.set(`invitations/${id}`, {
+        familyId: principal.familyId, createdBy: user.uid, guardianName: family.guardianName, expiresAt,
+      });
+      tx.update(`principals/${user.uid}`, { invitation: id });
+      issued.add();
+      return { code, guardianName: family.guardianName, expiresAt: expiresAt.toISOString() };
+    }),
+
+    inspectInvitation: (input, client) => store.run(async (tx) => {
+      const { result, invitation } = await lookup(tx, input?.code, client);
+      return result === 'VALID' ? { result, guardianName: invitation.guardianName } : { result };
+    }),
+
+    /** Uses up the invitation and binds a new identity to exactly one new device. */
+    async acceptInvitation(input, client) {
+      const accepted = await store.run(async (tx) => {
+        const { result, invitation, path } = await lookup(tx, input?.code, client);
+        if (result !== 'VALID') return { result };
+        const { familyId } = invitation;
+        const issuer = await tx.get(`families/${familyId}/members/${invitation.createdBy}`);
+        if (issuer?.status !== 'ACTIVE') return { result: 'INVALID' };
+        const family = await tx.get(`families/${familyId}`);
+        const deviceCount = family.deviceCount ?? 0;
+        if (deviceCount >= LIMITS.devicesPerFamily) throw new ServiceError('DEVICE_LIMIT', 409);
+
+        const deviceId = randomId();
+        const uid = `device_${deviceId}`;
+        const displayName = text(input.deviceName, 40, 'HP anak');
+        tx.delete(path);
+        tx.update(`principals/${invitation.createdBy}`, { invitation: null });
+        tx.update(`families/${familyId}`, { deviceCount: deviceCount + 1 });
+        tx.create(`principals/${uid}`, { familyId, deviceId, role: 'CHILD' });
+        tx.create(`families/${familyId}/members/${uid}`, {
+          role: 'CHILD', status: 'ACTIVE', deviceId, createdAt: at(),
+        });
+        tx.create(`families/${familyId}/devices/${deviceId}`, {
+          displayName,
+          principalUid: uid,
+          osVersion: text(input.osVersion, 20, 'Android'),
+          batteryPercent: null,
+          lastSeenAt: null,
+          enrollmentStatus: 'ACTIVE',
+          createdAt: at(),
+        });
+        audit(tx, familyId, deviceId, 'DEVICE_PAIRED', displayName);
+        return { result, familyId, deviceId, displayName, uid };
+      });
+      if (accepted.result !== 'VALID') return accepted;
+      const { uid, ...response } = accepted;
+      return { ...response, token: await mintToken(uid) };
+    },
+
+    savePolicy: (user, input) => store.run(async (tx) => {
+      const { familyId } = await guardian(tx, user);
+      const device = await ownDevice(tx, familyId, input?.deviceId);
+      const policy = readPolicy(input.policy);
+      const saved = await tx.get(`${device.path}/policies/current`);
+      // Two phones editing at once: the second one has to load the new rules first.
+      if (policy.version !== (saved?.version ?? 0) + 1) throw new ServiceError('CONFLICT', 409);
+      const family = await tx.get(`families/${familyId}`);
+      tx.set(`${device.path}/policies/current`, { ...policy, updatedAt: at() });
+      audit(tx, familyId, input.deviceId, 'POLICY_CHANGED', family.guardianName);
+      return { version: policy.version };
+    }),
+
+    /** Code that lets a child phone unlink itself while the guardian is present. */
+    createUnlinkCode: (user, input) => store.run(async (tx) => {
+      const { familyId } = await guardian(tx, user);
+      await ownDevice(tx, familyId, input?.deviceId);
+      const issued = await limitCodes(tx, user.uid);
+      const code = newCode();
+      const expiresAt = at(LIMITS.codeValidity);
+      tx.set(`unlinkCodes/${input.deviceId}`, {
+        code: await keyed(`unlink:${input.deviceId}`, code), expiresAt,
+      });
+      issued.add();
+      return { code, expiresAt: expiresAt.toISOString() };
+    }),
+
+    revokeDevice: (user, input) => store.run(async (tx) => {
+      const { familyId } = await guardian(tx, user);
+      const device = await ownDevice(tx, familyId, input?.deviceId);
+      const family = await tx.get(`families/${familyId}`);
+      endMembership(tx, familyId, input.deviceId, device.principalUid, family.guardianName);
+      tx.update(`families/${familyId}`, { deviceCount: Math.max(0, (family.deviceCount ?? 0) - 1) });
+      return { result: 'REVOKED' };
+    }),
+
+    /** Repeating this after a lost response succeeds, because the device is already unlinked. */
+    unlinkSelf: (user, input) => store.run(async (tx) => {
+      const principal = await tx.get(`principals/${user.uid}`);
+      if (principal?.role !== 'CHILD') throw forbidden();
+      const { familyId, deviceId } = principal;
+      const device = await tx.get(`families/${familyId}/devices/${deviceId}`);
+      if (device?.enrollmentStatus !== 'ACTIVE') return { result: 'REVOKED' };
+      if (!isCode(input?.code)) throw invalidInput();
+      const failures = await counter(tx, await keyed('unlink', deviceId), LIMITS.failuresPerClient);
+      if (failures.exhausted) return { result: 'NOT_AUTHORIZED' };
+      const saved = await tx.get(`unlinkCodes/${deviceId}`);
+      const matches = saved && !isPast(saved.expiresAt)
+        && saved.code === await keyed(`unlink:${deviceId}`, input.code);
+      if (!matches) {
+        failures.add();
+        return { result: 'NOT_AUTHORIZED' };
+      }
+      const family = await tx.get(`families/${familyId}`);
+      endMembership(tx, familyId, deviceId, user.uid, device.displayName);
+      tx.update(`families/${familyId}`, { deviceCount: Math.max(0, (family.deviceCount ?? 0) - 1) });
+      return { result: 'REVOKED' };
+    }),
+
+    async deleteExpired() {
+      for (const name of ['invitations', 'unlinkCodes', 'attempts']) {
+        await store.deleteExpired(name, at());
+      }
+    },
+  };
+}
+
+/** A device identity uses a custom token, so it can never pass as a guardian. */
+function isGoogleUser(user) {
+  return user?.provider === 'google.com';
+}
+=== FILE backend/worker/src/firestore.js
+/** Minimal Firestore REST client with optimistic retries. Workers cannot run the Admin SDK. */
+const encode = (value) => {
+  if (value === null) return { nullValue: null };
+  if (value instanceof Date) return { timestampValue: value.toISOString() };
+  if (Number.isInteger(value)) return { integerValue: String(value) };
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'boolean') return { booleanValue: value };
+  throw new TypeError('Unsupported Firestore value');
+};
+
+const decode = (value) => {
+  if ('timestampValue' in value) return new Date(value.timestampValue);
+  if ('integerValue' in value) return Number(value.integerValue);
+  if ('stringValue' in value) return value.stringValue;
+  if ('booleanValue' in value) return value.booleanValue;
+  return null;
+};
+
+const mapValues = (object, change) =>
+  Object.fromEntries(Object.entries(object).map(([key, value]) => [key, change(value)]));
+
+export class FirestoreStore {
+  constructor({ projectId, accessToken, origin = 'https://firestore.googleapis.com' }) {
+    this.root = `projects/${projectId}/databases/(default)/documents`;
+    this.origin = origin;
+    this.accessToken = accessToken;
+  }
+
+  async request(path, body) {
+    const response = await fetch(`${this.origin}/v1/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        authorization: `Bearer ${await this.accessToken()}`,
+        'content-type': 'application/json',
+      },
+      body: body && JSON.stringify(body),
+    });
+    if (response.ok) return response.json();
+    await response.body?.cancel();
+    // The body can contain document data, so it is neither logged nor passed on.
+    const error = new Error(`Firestore answered ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+
+  async run(action) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.attempt(action);
+      } catch (error) {
+        if (error.status !== 409 || error.code || attempt === 5) throw error;
+        await new Promise((done) => setTimeout(done, 20 * 2 ** attempt * Math.random()));
+      }
+    }
+  }
+
+  async attempt(action) {
+    const { transaction } = await this.request(`${this.root}:beginTransaction`, {});
+    const name = (path) => `${this.root}/${path}`;
+    const writes = [];
+    const write = (path, data, extra) =>
+      writes.push({ update: { name: name(path), fields: mapValues(data, encode) }, ...extra });
+    try {
+      const result = await action({
+        get: async (path) => {
+          const query = new URLSearchParams({ transaction });
+          try {
+            const { fields = {} } = await this.request(`${name(path)}?${query}`);
+            return mapValues(fields, decode);
+          } catch (error) {
+            if (error.status === 404) return null;
+            throw error;
+          }
+        },
+        set: (path, data) => write(path, data),
+        create: (path, data) => write(path, data, { currentDocument: { exists: false } }),
+        update: (path, data) => write(path, data, {
+          updateMask: { fieldPaths: Object.keys(data) },
+          currentDocument: { exists: true },
+        }),
+        delete: (path) => writes.push({ delete: name(path) }),
+      });
+      await this.request(`${this.root}:commit`, { transaction, writes });
+      return result;
+    } catch (error) {
+      await this.request(`${this.root}:rollback`, { transaction }).catch(() => {});
+      throw error;
+    }
+  }
+
+  async deleteExpired(collectionId, before) {
+    const rows = await this.request(`${this.root}:runQuery`, {
+      structuredQuery: {
+        from: [{ collectionId }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'expiresAt' }, op: 'LESS_THAN', value: encode(before),
+          },
+        },
+        limit: 200,
+      },
+    });
+    // The precondition keeps a document that was renewed after the query.
+    const writes = rows.filter((row) => row.document).map(({ document }) => ({
+      delete: document.name, currentDocument: { updateTime: document.updateTime },
+    }));
+    if (writes.length) await this.request(`${this.root}:batchWrite`, { writes });
+  }
+}
+=== FILE backend/worker/src/auth.js
+import { SignJWT, createRemoteJWKSet, importPKCS8, jwtVerify } from 'jose';
+
+const FIREBASE_KEYS =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const CUSTOM_TOKEN_AUDIENCE =
+  'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit';
+const OAUTH = 'https://oauth2.googleapis.com/token';
+
+/** Verifies a Firebase ID token. Returns null for anything that is not valid right now. */
+export function createVerifier(projectId, keys = createRemoteJWKSet(new URL(FIREBASE_KEYS))) {
+  return async (token) => {
+    try {
+      const { payload } = await jwtVerify(token, keys, {
+        algorithms: ['RS256'],
+        issuer: `https://securetoken.google.com/${projectId}`,
+        audience: projectId,
+        requiredClaims: ['sub', 'exp', 'iat', 'auth_time'],
+      });
+      if (!payload.sub || payload.auth_time > Date.now() / 1000 + 60) return null;
+      return {
+        uid: payload.sub, provider: payload.firebase?.sign_in_provider, name: payload.name,
+      };
+    } catch (error) {
+      // A key server outage is our problem, not a bad token.
+      if (error.code === 'ERR_JWKS_TIMEOUT' || !error.code) throw error;
+      return null;
+    }
+  };
+}
+
+export function createSigner({ clientEmail, privateKey }) {
+  const key = importPKCS8(privateKey, 'RS256');
+  const sign = async (claims, audience, seconds) => new SignJWT(claims)
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
+    .setIssuer(clientEmail)
+    .setSubject(clientEmail)
+    .setAudience(audience)
+    .setIssuedAt()
+    .setExpirationTime(`${seconds}s`)
+    .sign(await key);
+
+  let cached = { token: null, until: 0 };
+  return {
+    /** Exchanged once by the phone right after pairing, so a short life is enough. */
+    mintToken: (uid) => sign({ uid }, CUSTOM_TOKEN_AUDIENCE, 300),
+
+    async accessToken() {
+      if (Date.now() < cached.until) return cached.token;
+      const assertion = await sign({ scope: 'https://www.googleapis.com/auth/datastore' }, OAUTH, 3600);
+      const response = await fetch(OAUTH, {
+        method: 'POST',
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion,
+        }),
+      });
+      if (!response.ok) throw new Error(`Token endpoint answered ${response.status}`);
+      const { access_token: token, expires_in: life } = await response.json();
+      cached = { token, until: Date.now() + (life - 300) * 1000 };
+      return token;
+    },
+  };
+}
+=== FILE backend/worker/src/http.js
+import { ServiceError } from './service.js';
+
+const MAX_BODY = 2048;
+
+const json = (status, body) => new Response(JSON.stringify(body), {
+  status,
+  headers: {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  },
+});
+
+/** One household usually owns a whole IPv6 /64, so single addresses would not limit anything. */
+export function clientKey(address) {
+  if (!address?.includes(':')) return address || 'unknown';
+  const [head, tail] = address.split('::');
+  const start = head ? head.split(':') : [];
+  const end = tail ? tail.split(':') : [];
+  const groups = tail === undefined
+    ? start
+    : [...start, ...Array(Math.max(0, 8 - start.length - end.length)).fill('0'), ...end];
+  return groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':');
+}
+
+async function readJson(request) {
+  const body = await request.text();
+  if (body.length > MAX_BODY) throw new ServiceError('INVALID_INPUT', 400);
+  try {
+    return body ? JSON.parse(body) : {};
+  } catch {
+    throw new ServiceError('INVALID_INPUT', 400);
+  }
+}
+
+export function createHandler({ service, verifyIdToken, log = console.error }) {
+  const open = (action) => (request, body) =>
+    action(body, clientKey(request.headers.get('cf-connecting-ip')));
+  const signedIn = (action) => async (request, body) => {
+    const [, token] = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '') ?? [];
+    const user = token && await verifyIdToken(token);
+    if (!user) throw new ServiceError('UNAUTHENTICATED', 401);
+    return action(user, body);
+  };
+
+  const routes = {
+    '/v1/guardian/enroll': signedIn(service.enrollGuardian),
+    '/v1/invitations/create': signedIn(service.createInvitation),
+    '/v1/invitations/inspect': open(service.inspectInvitation),
+    '/v1/invitations/accept': open(service.acceptInvitation),
+    '/v1/devices/policy': signedIn(service.savePolicy),
+    '/v1/devices/unlink-code': signedIn(service.createUnlinkCode),
+    '/v1/devices/revoke': signedIn(service.revokeDevice),
+    '/v1/self/unlink': signedIn(service.unlinkSelf),
+  };
+
+  return async (request) => {
+    const { pathname } = new URL(request.url);
+    const route = Object.hasOwn(routes, pathname) ? routes[pathname] : null;
+    if (!route) return json(404, { error: 'NOT_FOUND' });
+    if (request.method !== 'POST') return json(405, { error: 'METHOD_NOT_ALLOWED' });
+    try {
+      return json(200, await route(request, await readJson(request)));
+    } catch (error) {
+      if (error instanceof ServiceError) return json(error.status, { error: error.code });
+      // Route and message only: never codes, tokens or names.
+      log(pathname, error.message);
+      return json(500, { error: 'INTERNAL' });
+    }
+  };
+}
+=== FILE backend/worker/src/index.js
+import { createSigner, createVerifier } from './auth.js';
+import { FirestoreStore } from './firestore.js';
+import { createHandler } from './http.js';
+import { createService } from './service.js';
+
+let app;
+
+function start(env) {
+  const { client_email: clientEmail, private_key: privateKey } = JSON.parse(env.SERVICE_ACCOUNT);
+  const { mintToken, accessToken } = createSigner({ clientEmail, privateKey });
+  const store = new FirestoreStore({ projectId: env.FIREBASE_PROJECT_ID, accessToken });
+  const service = createService({ store, secret: env.CODE_SECRET, mintToken });
+  const verifyIdToken = createVerifier(env.FIREBASE_PROJECT_ID);
+  return { service, handle: createHandler({ service, verifyIdToken }) };
+}
+
+export default {
+  fetch: (request, env) => (app ??= start(env)).handle(request),
+  scheduled: (_event, env, context) =>
+    context.waitUntil((app ??= start(env)).service.deleteExpired()),
+};
+=== FILE backend/worker/wrangler.jsonc
+{
+  // Not deployed yet. See docs/BACKEND_SETUP.md. SERVICE_ACCOUNT and CODE_SECRET are secrets:
+  // set them with `wrangler secret put`, never in this file.
+  "name": "family-guard-dev",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "FIREBASE_PROJECT_ID": "REPLACE_ME" },
+  "triggers": { "crons": ["17 18 * * *"] }
+}
+=== FILE backend/firestore.rules
+rules_version = '2';
+
+// Clients can read their own family and report their own status. Everything that grants, changes
+// or ends access is written by the Worker, which does not go through these rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /families/{familyId} {
+      // Read on every request, so a revoked phone loses access even with a valid token.
+      function member() {
+        return get(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid)).data;
+      }
+      function isGuardian() {
+        return request.auth != null && member().status == 'ACTIVE' && member().role == 'PARENT';
+      }
+      function isDevice(deviceId) {
+        return request.auth != null && member().status == 'ACTIVE' && member().role == 'CHILD'
+          && member().deviceId == deviceId;
+      }
+
+      allow get: if request.auth != null && member().status == 'ACTIVE';
+
+      match /members/{uid} {
+        allow get: if request.auth != null && request.auth.uid == uid;
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isGuardian() || isDevice(deviceId);
+        allow list: if isGuardian();
+        allow update: if isDevice(deviceId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['batteryPercent', 'lastSeenAt'])
+          && request.resource.data.lastSeenAt == request.time
+          && (request.resource.data.batteryPercent == null
+            || (request.resource.data.batteryPercent is int
+              && request.resource.data.batteryPercent >= 0
+              && request.resource.data.batteryPercent <= 100));
+
+        match /policies/current {
+          allow get: if isGuardian() || isDevice(deviceId);
+        }
+        match /auditEvents/{eventId} {
+          allow read: if isGuardian() || isDevice(deviceId);
+        }
+      }
+    }
+
+    // Default for every other path, including usage data until Phase 3.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+=== FILE backend/firebase.json
+{
+  "firestore": { "rules": "firestore.rules" },
+  "emulators": {
+    "firestore": { "host": "127.0.0.1", "port": 8080 },
+    "ui": { "enabled": false },
+    "singleProjectMode": false
+  }
+}
+=== FILE backend/package.json
+{
+  "name": "family-guard-backend",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test:unit": "node --test tests/unit/*.test.js",
+    "test:emulator": "firebase emulators:exec --only firestore --project demo-family-guard \"node --test --test-concurrency=1 tests/emulator/*.test.js\"",
+    "test": "npm run test:unit && npm run test:emulator",
+    "build:worker": "wrangler deploy --dry-run --config worker/wrangler.jsonc --outdir ../build/worker"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.5.1",
+    "firebase-tools": "16.0.1",
+    "wrangler": "4.177.0"
+  }
+}
