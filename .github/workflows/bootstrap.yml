@@ -1,0 +1,77 @@
+name: Bootstrap
+
+on:
+  push:
+    branches: [main]
+    paths: [".bootstrap/manifest.txt"]
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unpack and verify checksums
+        run: |
+          python3 - <<'EOF'
+          import glob, hashlib, os, sys
+          files = {}
+          for chunk in sorted(glob.glob('.bootstrap/*.txt')):
+              if chunk.endswith('manifest.txt'):
+                  continue
+              name = None
+              for line in open(chunk, encoding='utf-8').read().split('\n'):
+                  if line.startswith('=== FILE '):
+                      name = line[9:].strip()
+                      files[name] = []
+                  elif name:
+                      files[name].append(line)
+          bad = []
+          for row in open('.bootstrap/manifest.txt', encoding='utf-8').read().split('\n'):
+              if not row.strip():
+                  continue
+              digest, name = row.split()
+              text = '\n'.join(files.get(name, [])).rstrip('\n') + '\n'
+              if name.startswith(('.github', '/')) or '..' in name:
+                  sys.exit('path not allowed: ' + name)
+              os.makedirs(os.path.dirname(name) or '.', exist_ok=True)
+              open(name, 'w', encoding='utf-8').write(text)
+              if hashlib.sha256(text.encode()).hexdigest()[:12] != digest:
+                  bad.append(name)
+          print('files:', len(files))
+          if bad:
+              sys.exit('checksum mismatch: ' + ', '.join(bad))
+          EOF
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Generate the Gradle wrapper
+        run: |
+          if [ ! -f gradlew ]; then
+            mkdir /tmp/w && touch /tmp/w/settings.gradle
+            (cd /tmp/w && gradle wrapper --gradle-version 9.8.2)
+            mkdir -p gradle/wrapper
+            cp /tmp/w/gradlew /tmp/w/gradlew.bat .
+            cp /tmp/w/gradle/wrapper/* gradle/wrapper/
+          fi
+      - name: Generate the npm lock file
+        run: |
+          if [ ! -f backend/package-lock.json ]; then
+            (cd backend && npm install --package-lock-only --ignore-scripts)
+          fi
+      - name: Commit and start CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -rq .bootstrap
+          git add -A
+          git commit -m "Import verified Family Guard sources"
+          git push
+          gh workflow run ci.yml --ref main
