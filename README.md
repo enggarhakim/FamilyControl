@@ -8,7 +8,7 @@ Family Guard adalah aplikasi Android sumber terbuka untuk mendampingi anak memak
 Satu APK memuat dua peran, yaitu **Orang Tua** dan **Anak**. Peran dipilih saat aplikasi pertama kali dibuka, tetapi akses baru diberikan setelah orang tua masuk ke akunnya atau HP anak dihubungkan dengan kode undangan.
 
 > [!IMPORTANT]
-> **Proyek ini masih berupa demo.** Semua data di aplikasi hanya contoh. Versi demo tidak meminta izin Android, tidak membaca data pemakaian HP, dan tidak mengirim apa pun ke internet. Fitur masuk dengan Google, penghubungan HP, dan server sudah ditulis dan lulus uji otomatis, tetapi belum dipasang di server sungguhan dan belum diuji di HP fisik. Rinciannya ada di [status proyek](docs/STATUS.md).
+> **Proyek ini masih berupa demo.** Semua data di aplikasi hanya contoh. Versi demo tidak meminta izin Android, tidak membaca data pemakaian HP, dan tidak mengirim apa pun ke internet. Fitur masuk dengan Google, penghubungan HP, pembacaan pemakaian, dan server sudah ditulis dan lulus uji otomatis, tetapi belum dipasang di server sungguhan dan belum diuji di HP fisik. Rinciannya ada di [status proyek](docs/STATUS.md).
 
 ![Kumpulan tangkapan layar versi demo Family Guard](docs/screenshots/overview.png)
 
@@ -19,13 +19,14 @@ Satu APK memuat dua peran, yaitu **Orang Tua** dan **Anak**. Peran dipilih saat 
 - Melihat contoh ringkasan pemakaian HP hari ini, selama 7 hari terakhir, dan per aplikasi.
 - Mengatur batas harian dan waktu istirahat malam. Aturan ini hanya pengingat dan tidak memblokir aplikasi.
 - Melihat daftar HP yang terhubung, membuat kode persetujuan, dan mencabut akses HP anak.
+- Mencoba alur penghapusan akun beserta data keluarga.
 
 **Sebagai anak**
 
 - Melihat ringkasan pemakaian dan aturan yang berlaku.
 - Memeriksa data yang dibagikan kepada orang tua dan data yang tidak pernah diambil.
 
-Pembacaan data pemakaian yang sebenarnya, berbagi layar, dan bantuan jarak jauh belum tersedia. Tahap pengembangannya dapat dibaca di [rencana pengembangan](docs/IMPLEMENTATION_PLAN.md).
+Pembacaan data pemakaian yang sebenarnya sudah ditulis untuk versi `prod`, tetapi baru bisa dipakai setelah server dipasang. Berbagi layar dan bantuan jarak jauh belum tersedia. Tahap pengembangannya dapat dibaca di [rencana pengembangan](docs/IMPLEMENTATION_PLAN.md).
 
 ## Mengunduh APK
 
@@ -58,7 +59,9 @@ Pada versi demo, kedua HP tidak benar-benar terhubung satu sama lain. Untuk meng
 
 - Family Guard tidak dirancang untuk mengambil isi pesan, kontak, kata sandi, notifikasi, lokasi, riwayat penelusuran, berkas, kamera, atau mikrofon.
 - Aplikasi ini tidak memuat iklan atau analitik, dan data pengguna tidak dijual.
-- Tidak ada mode tersembunyi.
+- Tidak ada mode tersembunyi. HP anak yang terhubung menampilkan notifikasi tetap.
+- Pemakaian HP hanya dibaca setelah anak menyalakan izinnya di pengaturan Android, dan tidak mencakup waktu sebelum HP dihubungkan.
+- Ringkasan pemakaian dan riwayat dihapus otomatis setelah 30 hari.
 - Jika fitur berbagi layar nanti tersedia, setiap sesinya harus disetujui anak lebih dahulu.
 
 Penjelasan lengkapnya ada di dokumen [privasi](docs/PRIVACY.md) dan [keamanan](docs/SECURITY.md).

@@ -16,7 +16,7 @@ const seed = {
   'families/a/devices/sibling': { displayName: 'HP Raka', enrollmentStatus: 'ACTIVE' },
   [`${deviceA}/policies/current`]: { version: 1 },
   [`${deviceA}/auditEvents/1`]: { type: 'DEVICE_PAIRED' },
-  [`${deviceA}/usageDays/2026-12-29`]: { totalForegroundMs: 1 },
+  [`${deviceA}/usageDays/2026-12-29`]: { date: '2026-12-29', apps: [] },
   'families/b': { ownerUid: 'guardian-b' },
   'families/b/members/guardian-b': { role: 'PARENT', status: 'ACTIVE' },
   'principals/guardian-a': { role: 'PARENT' },
@@ -25,11 +25,13 @@ const seed = {
   'attempts/overall': { count: 1 },
 };
 const paths = Object.keys(seed);
-const familyPaths = ['families/a', deviceA, `${deviceA}/policies/current`, `${deviceA}/auditEvents/1`];
+const familyPaths = ['families/a', deviceA, `${deviceA}/policies/current`, `${deviceA}/auditEvents/1`, `${deviceA}/usageDays/2026-12-29`];
 
 let env;
 const as = (uid, claims) => env.authenticatedContext(uid, claims).firestore();
-const status = (batteryPercent) => ({ batteryPercent, lastSeenAt: serverTimestamp() });
+const status = (batteryPercent) => ({
+  batteryPercent, usageAccess: true, lastSeenAt: serverTimestamp(),
+});
 
 before(async () => {
   env = await initializeTestEnvironment({
@@ -69,6 +71,7 @@ test('a guardian reads the own family', async () => {
   for (const path of familyPaths) await assertSucceeds(getDoc(doc(db, path)));
   await assertSucceeds(getDocs(collection(db, 'families/a/devices')));
   await assertSucceeds(getDocs(collection(db, `${deviceA}/auditEvents`)));
+  await assertSucceeds(getDocs(collection(db, `${deviceA}/usageDays`)));
 });
 
 test('a child phone reads only itself', async () => {
@@ -77,15 +80,17 @@ test('a child phone reads only itself', async () => {
   await assertFails(getDocs(collection(db, 'families/a/devices')));
   await assertFails(getDoc(doc(as('device-sibling'), deviceA)));
   await assertFails(getDoc(doc(as('device-sibling'), `${deviceA}/policies/current`)));
+  await assertFails(getDocs(collection(as('device-sibling'), `${deviceA}/usageDays`)));
 });
 
-test('a child phone reports only battery and time', async () => {
+test('a child phone reports only its own status', async () => {
   const device = doc(as('device-a'), deviceA);
   await assertSucceeds(updateDoc(device, status(68)));
   await assertSucceeds(updateDoc(device, status(null)));
   await assertFails(updateDoc(device, status(101)));
   await assertFails(updateDoc(device, status('full')));
-  await assertFails(updateDoc(device, { batteryPercent: 5, lastSeenAt: new Date(2030, 1) }));
+  await assertFails(updateDoc(device, { ...status(5), lastSeenAt: new Date(2030, 1) }));
+  await assertFails(updateDoc(device, { ...status(5), usageAccess: 'yes' }));
   await assertFails(updateDoc(device, { ...status(5), displayName: 'x' }));
   await assertFails(updateDoc(device, { ...status(5), enrollmentStatus: 'REVOKED' }));
   await assertFails(updateDoc(doc(as('device-sibling'), deviceA), status(5)));
@@ -100,11 +105,12 @@ test('no client can create, change or delete records of access', async () => {
     }
     await assertFails(setDoc(doc(db, `families/a/members/${uid}-2`), { role: 'PARENT' }));
     await assertFails(setDoc(doc(db, `${deviceA}/auditEvents/2`), { type: 'POLICY_CHANGED' }));
+    await assertFails(setDoc(doc(db, `${deviceA}/usageDays/2026-12-30`), { date: '2026-12-30', apps: [] }));
   }
 });
 
-test('server records and usage data are closed to everyone', async () => {
-  const closed = paths.filter((path) => !path.startsWith('families/') || path.includes('usageDays'));
+test('server records are closed to everyone', async () => {
+  const closed = paths.filter((path) => !path.startsWith('families/'));
   for (const uid of ['guardian-a', 'device-a']) {
     for (const path of closed) await assertFails(getDoc(doc(as(uid), path)));
   }

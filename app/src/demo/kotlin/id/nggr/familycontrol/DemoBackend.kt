@@ -234,6 +234,9 @@ class DemoBackend : BackendServices, DemoControls, EnrollmentGateway, ResetGatew
             revoked.update { it + deviceId }
             return Result.success(Unit)
         }
+
+        override suspend fun deleteFamily(): Result<Unit> =
+            if (scenario.value == DemoScenario.OFFLINE) offline() else Result.success(Unit)
     }
 
     private inner class DemoChild : ChildRepository {

@@ -173,6 +173,33 @@ class DemoAppTest {
     }
 
     @Test
+    fun parentDeletesFamilyOnlyAfterConfirming() {
+        enrollParent()
+        tap("Pengaturan")
+        tap("Hapus akun dan data keluarga")
+        awaitText("dihapus permanen")
+        screenshot("12-orangtua-hapus-akun")
+        tap("Hapus semuanya")
+        tap("Batal")
+        awaitGone("tidak bisa dikembalikan")
+        tap("Hapus semuanya")
+        tap("Hapus permanen")
+        awaitText("HP ini dipakai siapa?")
+    }
+
+    @Test
+    fun failedDeletionKeepsTheRole() {
+        enrollParent()
+        tap("Pengaturan")
+        tap("Hapus akun dan data keluarga")
+        tap("Ubah keadaan")
+        tap("Tidak ada koneksi")
+        tap("Hapus semuanya")
+        tap("Hapus permanen")
+        awaitText("Penghapusan belum selesai")
+    }
+
+    @Test
     fun enrollmentSurvivesRecreation() {
         enrollChild()
         rule.activityRule.scenario.recreate()
@@ -196,7 +223,7 @@ class DemoAppTest {
         screenshot("10-mode-gelap")
     }
 
-    /** Release gate: Phase 1 must not be able to capture, listen, locate or read usage. */
+    /** Release gate: the demo must not be able to capture, listen, locate or read usage. */
     @Test
     fun manifestRequestsNoPermissionsAndNoServices() {
         val app = RuntimeEnvironment.getApplication()

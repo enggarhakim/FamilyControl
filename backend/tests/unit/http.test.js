@@ -70,6 +70,17 @@ test('unknown paths, methods and bodies are refused', async () => {
   assert.equal((await post('/v1/invitations/inspect', { code: '1'.repeat(3000) })).status, 400);
 });
 
+test('only usage uploads may be large', async () => {
+  const apps = Array.from({ length: 100 }, (_, i) => ({
+    packageName: `com.example.app${i}`, name: 'x'.repeat(60), foregroundMs: 86_400_000,
+  }));
+  const token = await idToken();
+  // 403: the body was accepted and a guardian is not a child phone.
+  assert.equal((await post('/v1/self/usage', { date: '2026-12-29', apps }, token)).status, 403);
+  assert.equal((await post('/v1/devices/policy', { apps }, token)).status, 400);
+  assert.equal((await post('/v1/self/usage', 'x'.repeat(50_000), token)).status, 400);
+});
+
 test('an internal failure reveals and logs no input', async () => {
   const failing = createHandler({
     service: { ...service, inspectInvitation: async () => { throw new Error('store down'); } },

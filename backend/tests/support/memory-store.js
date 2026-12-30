@@ -35,9 +35,26 @@ export class MemoryStore {
     return this.documents.get(path) ?? null;
   }
 
+  async list(collection) {
+    return [...this.documents]
+      .filter(([path]) => path.startsWith(`${collection}/`)
+        && !path.slice(collection.length + 1).includes('/'))
+      .map(([path, data]) => ({ id: path.slice(collection.length + 1), data }));
+  }
+
+  async deleteAll(paths) {
+    for (const path of paths) this.documents.delete(path);
+  }
+
+  async deleteTree(root) {
+    for (const path of [...this.documents.keys()]) {
+      if (path === root || path.startsWith(`${root}/`)) this.documents.delete(path);
+    }
+  }
+
   async deleteExpired(collection, before) {
     for (const [path, data] of this.documents) {
-      if (path.startsWith(`${collection}/`) && data.expiresAt < before) this.documents.delete(path);
+      if (path.split('/').at(-2) === collection && data.expiresAt < before) this.documents.delete(path);
     }
   }
 }

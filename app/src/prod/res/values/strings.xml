@@ -2,5 +2,8 @@
 <!-- Replaces demo wording from src/main. -->
 <resources>
     <string name="signin_action">Masuk dengan Google</string>
-    <string name="phase_note">Versi ini belum membaca data pemakaian aplikasi. Yang dikirim dari HP anak hanya nama HP, versi Android, sisa baterai, dan waktu pengiriman.</string>
+    <string name="phase_note">Setelah izin akses penggunaan dinyalakan, HP anak mengirim nama aplikasi dan lama pemakaiannya per hari sejak HP dihubungkan. Nama HP, versi Android, sisa baterai, status izin, dan waktu pengiriman juga dikirim.</string>
+    <string name="monitor_channel">Tanda pendampingan</string>
+    <string name="monitor_channel_body">Menunjukkan bahwa Family Guard aktif di HP ini.</string>
+    <string name="monitor_text">Ringkasan pemakaian HP ini dibagikan ke orang tuamu. Ketuk untuk melihat apa saja yang dibagikan.</string>
 </resources>

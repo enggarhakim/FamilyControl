@@ -75,6 +75,7 @@ fun ParentScreen(
         }
         Destination.PARENT_AUDIT -> AuditScreen(controller, viewModel::back)
         Destination.PARENT_RESET -> ResetScreen(Role.PARENT, form, viewModel)
+        Destination.PARENT_DELETE -> ParentDelete(form, viewModel)
         // Child destinations are unreachable here: AccessGuard rejects them.
         else -> Unit
     }
@@ -311,8 +312,61 @@ private fun ParentSettings(session: SessionState.Active, viewModel: AppViewModel
                 { viewModel.open(Destination.PARENT_RESET) },
                 MaterialTheme.colorScheme.error,
             )
+            LinkRow(
+                stringResource(R.string.delete_title),
+                { viewModel.open(Destination.PARENT_DELETE) },
+                MaterialTheme.colorScheme.error,
+            )
         }
     }
+
+@Composable
+private fun ParentDelete(form: FormStatus, viewModel: AppViewModel) {
+    var confirming by remember { mutableStateOf(false) }
+    Page(
+        stringResource(R.string.delete_title),
+        stringResource(R.string.delete_body),
+        viewModel::back,
+    ) {
+        Panel {
+            BulletRow(
+                AppIcons.Minus, stringResource(R.string.delete_devices), MaterialTheme.colorScheme.error,
+            )
+            BulletRow(
+                AppIcons.Minus, stringResource(R.string.delete_usage), MaterialTheme.colorScheme.error,
+            )
+            BulletRow(
+                AppIcons.Minus, stringResource(R.string.delete_account), MaterialTheme.colorScheme.error,
+            )
+        }
+        Note(stringResource(R.string.delete_app_note))
+        form.error?.let { ErrorNote(stringResource(it)) }
+        WideButton(stringResource(R.string.delete_action), busy = form.busy) { confirming = true }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.delete_confirm_title)) },
+            text = { Text(stringResource(R.string.delete_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirming = false
+                        viewModel.deleteFamily()
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.delete_confirm),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
 
 /** A one-time code, large enough to read from the other phone. */
 @Composable

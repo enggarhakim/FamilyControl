@@ -103,9 +103,9 @@ class ProdAppTest {
         assertNull(services.parent(SessionState.Enrolling(Role.PARENT)))
     }
 
-    /** Release gate: only network access, nothing that captures, listens, locates or reads usage. */
+    /** Release gate: usage, the visible notification and sync. Nothing captures, listens or locates. */
     @Test
-    fun manifestRequestsOnlyNetworkAccess() {
+    fun manifestRequestsOnlyKnownPermissions() {
         val app = RuntimeEnvironment.getApplication()
         val info = app.packageManager
             .getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
@@ -113,6 +113,11 @@ class ProdAppTest {
             setOf(
                 "android.permission.INTERNET",
                 "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.PACKAGE_USAGE_STATS",
+                "android.permission.POST_NOTIFICATIONS",
+                // WorkManager: finish a running sync, and continue syncing after a restart.
+                "android.permission.WAKE_LOCK",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
                 // Added by Firebase Authentication to read Google Play services settings.
                 "com.google.android.providers.gsf.permission.READ_GSERVICES",
             ),

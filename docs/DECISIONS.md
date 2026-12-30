@@ -22,6 +22,13 @@
 | 18 | 2026-12-29 | Approval code and revocation are one server step | A code can no longer be accepted without the access ending |
 | 19 | 2026-12-29 | Client configuration comes from Gradle properties, not `google-services.json` | A public repository stays free of project files, and an unconfigured build refuses to enroll |
 | 20 | 2026-12-29 | The prod environment requests network access | Needed to reach the server. The demo still requests nothing; both lists are tested |
+| 21 | 2026-12-30 | Usage goes through the Worker, not directly to Firestore | Firestore rules cannot check every entry of a list |
+| 22 | 2026-12-30 | No Room database. Replaces the plan for Phase 3 | Android keeps usage events for several days, so an offline phone reads them again later. Family data stays off the phone's storage |
+| 23 | 2026-12-30 | Time is added up from single events instead of Android's daily totals | Android's intervals do not follow local midnight |
+| 24 | 2026-12-30 | Nothing from before the pairing is read. A past day without usage is left out | The child agreed from that moment on, and missing is not zero |
+| 25 | 2026-12-30 | Ongoing notification without a foreground service | The sync takes seconds. Android 14 and later allow swiping it away, so every sync shows it again |
+| 26 | 2026-12-30 | Launcher `<queries>` instead of `QUERY_ALL_PACKAGES` | Names of apps that can be opened are enough |
+| 27 | 2026-12-30 | `prod` requests usage access, notifications, wake lock and start after boot | Needed for reading usage, the visible sign and the regular sync. The demo still requests nothing; both lists are tested |
 
 ## Open questions for the owner
 
