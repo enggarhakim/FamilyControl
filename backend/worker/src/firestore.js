@@ -5,6 +5,10 @@ const encode = (value) => {
   if (Number.isInteger(value)) return { integerValue: String(value) };
   if (typeof value === 'string') return { stringValue: value };
   if (typeof value === 'boolean') return { booleanValue: value };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(encode) } };
+  if (Object.getPrototypeOf(value ?? 0) === Object.prototype) {
+    return { mapValue: { fields: mapValues(value, encode) } };
+  }
   throw new TypeError('Unsupported Firestore value');
 };
 
@@ -13,11 +17,15 @@ const decode = (value) => {
   if ('integerValue' in value) return Number(value.integerValue);
   if ('stringValue' in value) return value.stringValue;
   if ('booleanValue' in value) return value.booleanValue;
+  if ('arrayValue' in value) return (value.arrayValue.values ?? []).map(decode);
+  if ('mapValue' in value) return mapValues(value.mapValue.fields ?? {}, decode);
   return null;
 };
 
 const mapValues = (object, change) =>
   Object.fromEntries(Object.entries(object).map(([key, value]) => [key, change(value)]));
+
+const BATCH = 300;
 
 export class FirestoreStore {
   constructor({ projectId, accessToken, origin = 'https://firestore.googleapis.com' }) {
@@ -86,22 +94,70 @@ export class FirestoreStore {
     }
   }
 
+  /** Direct children of a collection. Callers know that these collections are small. */
+  async list(collection) {
+    const split = collection.lastIndexOf('/');
+    const rows = await this.query(collection.slice(0, split), {
+      from: [{ collectionId: collection.slice(split + 1) }],
+    });
+    return rows.map(({ name, fields }) => ({
+      id: name.slice(name.lastIndexOf('/') + 1), data: mapValues(fields ?? {}, decode),
+    }));
+  }
+
+  async deleteAll(paths) {
+    if (paths.length) await this.batchDelete(paths.map((path) => ({ delete: `${this.root}/${path}` })));
+  }
+
+  /** Deletes a document and everything below it, the document itself last. */
+  async deleteTree(path) {
+    for (;;) {
+      const below = await this.query(path, {
+        from: [{ allDescendants: true }],
+        select: { fields: [{ fieldPath: '__name__' }] },
+        limit: BATCH,
+      });
+      if (!below.length) break;
+      await this.batchDelete(below.map(({ name }) => ({ delete: name })));
+    }
+    await this.deleteAll([path]);
+  }
+
+  async query(parent, structuredQuery) {
+    const base = parent ? `${this.root}/${parent}` : this.root;
+    const rows = await this.request(`${base}:runQuery`, { structuredQuery });
+    return rows.filter((row) => row.document).map((row) => row.document);
+  }
+
+  /** batchWrite answers 200 even when single writes fail. */
+  async batchDelete(writes) {
+    const { status = [] } = await this.request(`${this.root}:batchWrite`, { writes });
+    if (status.some(({ code }) => code)) throw new Error('Firestore refused a deletion');
+  }
+
+  /** Collections can sit below any document, which needs `firestore.indexes.json`. */
   async deleteExpired(collectionId, before) {
-    const rows = await this.request(`${this.root}:runQuery`, {
-      structuredQuery: {
-        from: [{ collectionId }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'expiresAt' }, op: 'LESS_THAN', value: encode(before),
-          },
+    // Bounded, because the free plan limits the requests per run. The rest waits a day.
+    for (let round = 0; round < 4; round++) {
+      if (await this.deleteExpiredBatch(collectionId, before) < BATCH) return;
+    }
+  }
+
+  async deleteExpiredBatch(collectionId, before) {
+    const rows = await this.query('', {
+      from: [{ collectionId, allDescendants: true }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'expiresAt' }, op: 'LESS_THAN', value: encode(before),
         },
-        limit: 200,
       },
+      limit: BATCH,
     });
     // The precondition keeps a document that was renewed after the query.
-    const writes = rows.filter((row) => row.document).map(({ document }) => ({
-      delete: document.name, currentDocument: { updateTime: document.updateTime },
+    const writes = rows.map(({ name, updateTime }) => ({
+      delete: name, currentDocument: { updateTime },
     }));
     if (writes.length) await this.request(`${this.root}:batchWrite`, { writes });
+    return rows.length;
   }
 }

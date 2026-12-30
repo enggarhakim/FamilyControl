@@ -64,6 +64,9 @@ interface ParentRepository {
 
     /** Ends a phone's access at once, for example after it was lost. */
     suspend fun revokeDevice(deviceId: String): Result<Unit>
+
+    /** Removes the family with all its phones and data. Must be safe to repeat. */
+    suspend fun deleteFamily(): Result<Unit>
 }
 
 data class ChildOverview(

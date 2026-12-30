@@ -53,6 +53,14 @@ class AppViewModel(
     val canEnroll: Boolean get() = services.isConfigured
     val demo: DemoControls? get() = environment.demo
 
+    /** True when this build reads real usage and therefore needs Android permissions. */
+    val readsUsage: Boolean get() = environment.monitor != null
+
+    /** Shows the notification again, for example after the child allowed notifications. */
+    fun refreshMonitoring() {
+        _ui.value.session?.let { environment.monitor?.onSession(it) }
+    }
+
     private var roleScope: CoroutineScope? = null
 
     init {
@@ -117,9 +125,17 @@ class AppViewModel(
 
     fun clearForm() = _ui.update { it.copy(form = FormStatus()) }
 
-    fun reset(approvalCode: String) = submit {
-        val session = _ui.value.session as? SessionState.Active ?: return@submit FormStatus()
-        when (SecureReset(services.resetGateway, store).run(session, approvalCode)) {
+    fun reset(approvalCode: String) = submit { leaveRole(approvalCode) }
+
+    /** The phone keeps its role until the server confirms that everything is gone. */
+    fun deleteFamily() = submit {
+        val deleted = services.parent(_ui.value.session ?: SessionState.ChoosingRole)?.deleteFamily()
+        if (deleted?.isSuccess == true) leaveRole("") else FormStatus(error = R.string.delete_failed)
+    }
+
+    private suspend fun leaveRole(approvalCode: String): FormStatus {
+        val session = _ui.value.session as? SessionState.Active ?: return FormStatus()
+        return when (SecureReset(services.resetGateway, store).run(session, approvalCode)) {
             ResetResult.DONE -> FormStatus()
             ResetResult.NOT_AUTHORIZED -> FormStatus(error = R.string.reset_unauthorized)
             ResetResult.REVOKE_FAILED -> FormStatus(error = R.string.reset_revoke_failed)

@@ -8,7 +8,7 @@ Nothing is deployed. These are the steps for the owner's **development** project
 |---|---|---|
 | Firebase Authentication | Spark (free) | Google sign-in for guardians, device identity for child phones |
 | Cloud Firestore | Spark (free) | Family data, read directly by the app within `firestore.rules` |
-| Cloudflare Worker (`backend/worker`) | Workers Free | Families, invitations, unlink codes, rules, revocation |
+| Cloudflare Worker (`backend/worker`) | Workers Free | Families, invitations, unlink codes, rules, revocation, usage uploads, account deletion |
 
 Free quotas change. Check both price pages before deploying.
 
@@ -18,7 +18,7 @@ Free quotas change. Check both price pages before deploying.
 2. Authentication: enable **Google** as the only provider.
 3. Firestore: create the `(default)` database in production mode. Choose the region carefully because it cannot be changed. `asia-southeast2` is Jakarta.
 4. Add an Android app `id.nggr.familycontrol` with the SHA-1 of the key that signs the APK. Google sign-in fails without it.
-5. Deploy the rules: `cd backend && npx firebase deploy --only firestore:rules --project PROJECT_ID`.
+5. Deploy the rules and indexes: `cd backend && npx firebase deploy --only firestore --project PROJECT_ID`. Without the indexes the daily cleanup fails.
 
 ## 2. Worker
 
@@ -35,7 +35,7 @@ npx wrangler deploy --config worker/wrangler.jsonc
 
 4. Delete the downloaded JSON key.
 
-A daily job at 18:17 UTC removes expired codes and counters.
+A daily job at 18:17 UTC removes expired codes and counters, and usage and history older than 30 days.
 
 ## 3. App
 

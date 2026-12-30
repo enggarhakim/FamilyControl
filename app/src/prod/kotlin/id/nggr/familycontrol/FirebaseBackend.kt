@@ -32,17 +32,22 @@ import id.nggr.familycontrol.domain.Role
 import id.nggr.familycontrol.domain.SessionEvent
 import id.nggr.familycontrol.domain.SessionState
 import id.nggr.familycontrol.domain.UnlinkCode
+import id.nggr.familycontrol.domain.UsageDay
+import id.nggr.familycontrol.domain.UsageReport
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -59,6 +64,8 @@ class FirebaseBackend(
 ) : BackendServices, EnrollmentGateway, ResetGateway {
     private val auth = FirebaseAuth.getInstance(firebase)
     private val api = ApiClient(apiUrl)
+    private val usage = UsageReader(context)
+    private val sharing = SharingRecord(context)
     private val firestore = FirebaseFirestore.getInstance(firebase).apply {
         // Family data is not written to this phone's storage.
         firestoreSettings = FirebaseFirestoreSettings.Builder()
@@ -81,7 +88,14 @@ class FirebaseBackend(
         val credential = GoogleAuthProvider.getCredential(googleSignIn.idToken(), null)
         val user = checkNotNull(auth.signInWithCredential(credential).await().user)
         try {
-            val family = signedInPost("/v1/guardian/enroll")
+            val family = try {
+                signedInPost("/v1/guardian/enroll")
+            } catch (error: ApiException) {
+                if (error.code != "DELETION_PENDING") throw error
+                // An earlier deletion was interrupted. Finish it, then start with a new family.
+                signedInPost("/v1/guardian/delete")
+                signedInPost("/v1/guardian/enroll")
+            }
             enrolled(Role.PARENT, family, user.uid)
         } catch (error: Exception) {
             // Without a family this sign-in is useless, so do not keep it.
@@ -134,6 +148,7 @@ class FirebaseBackend(
 
     override suspend fun clearRoleData(session: SessionState.Active) = attempt {
         auth.signOut()
+        sharing.clear()
         // Only affects which account the sheet suggests next time.
         if (session.role == Role.PARENT) attempt { googleSignIn.forget() }
         Unit
@@ -153,6 +168,13 @@ class FirebaseBackend(
 
     private fun DocumentReference.policy() = collection("policies").document("current")
 
+    /** Starts one day early, because the other phone may be in another time zone. */
+    private fun DocumentReference.usageDays(): Flow<Load<List<UsageDay>>> {
+        val first = LocalDate.now(clock).minusDays(UsageReport.PERIOD_DAYS.toLong())
+        return collection("usageDays").whereGreaterThanOrEqualTo("date", first.toString()).watch()
+            .map { load -> load.mapValue { rows -> rows.documents.mapNotNull { it.toUsageDay() } } }
+    }
+
     private fun DocumentReference.audit(): Flow<Load<List<AuditEvent>>> = collection("auditEvents")
         .orderBy("at", Query.Direction.DESCENDING).limit(50).watch()
         .map { load -> load.mapValue { rows -> rows.documents.mapNotNull { it.toAuditEvent() } } }
@@ -163,14 +185,30 @@ class FirebaseBackend(
     private inner class Parent(binding: DeviceBinding) : ParentRepository {
         private val devices: CollectionReference = familyOf(binding).collection("devices")
 
-        override fun devices(): Flow<Load<List<DeviceOverview>>> =
-            devices.whereEqualTo("enrollmentStatus", "ACTIVE").watch().map { load ->
+        /** The phones report every half hour. Their usage listeners stay open meanwhile. */
+        @OptIn(ExperimentalCoroutinesApi::class)
+        override fun devices(): Flow<Load<List<DeviceOverview>>> = channelFlow {
+            val phones = devices.whereEqualTo("enrollmentStatus", "ACTIVE").watch().stateIn(this)
+            val usage = phones
+                .map { load -> load.valueOrNull?.documents.orEmpty().map { it.id } }
+                .distinctUntilChanged()
+                .flatMapLatest { ids ->
+                    if (ids.isEmpty()) {
+                        flowOf(emptyMap())
+                    } else {
+                        combine(ids.map { id -> devices.document(id).usageDays().map { id to it } }) { it.toMap() }
+                    }
+                }
+            combine(phones, usage) { load, usage ->
+                val today = LocalDate.now(clock)
                 load.mapValue { rows ->
-                    // Usage arrives in Phase 3. Until then nothing was received.
-                    rows.documents.map { DeviceOverview(it.toDeviceStatus(), Load.Empty) }
-                        .sortedBy { it.status.childName }
+                    rows.documents.map {
+                        val days = usage[it.id] ?: Load.Loading
+                        DeviceOverview(it.toDeviceStatus(), usageLoad(it.getBoolean("usageAccess"), today, days))
+                    }.sortedBy { it.status.childName }
                 }.emptyIfNone()
-            }
+            }.collect { send(it) }
+        }
 
         override fun policy(deviceId: String): Flow<FamilyPolicy> =
             devices.document(deviceId).policy().watch().mapNotNull { it.valueOrNull?.toPolicy() }
@@ -233,6 +271,13 @@ class FirebaseBackend(
             Unit
         }
 
+        override suspend fun deleteFamily() = attempt {
+            signedInPost("/v1/guardian/delete")
+            // Firebase may ask for a recent sign-in. The family data is gone in either case.
+            attempt { auth.currentUser?.delete()?.await() }
+            Unit
+        }
+
         private fun device(deviceId: String) = JSONObject().put("deviceId", deviceId)
     }
 
@@ -240,16 +285,27 @@ class FirebaseBackend(
         private val family = familyOf(binding)
         private val device =
             family.collection("devices").document(binding.principalId.removePrefix("device_"))
+        private val deviceId = device.id
+
+        /** Days that were already shared, plus today as this phone measures it right now. */
+        private fun shownUsage(): Flow<Load<UsageReport>> =
+            combine(device.usageDays(), usage.today { sharing.since(deviceId, it) }) { shared, today ->
+                if (today == null) return@combine Load.PermissionMissing
+                val days = shared.valueOrNull.orEmpty().filter { it.date != today.date } + today
+                Load.Ready(UsageReport.lastSevenDays(today.date, days))
+            }
 
         override fun overview(): Flow<Load<ChildOverview>> =
-            combine(family.watch(), device.watch(), device.policy().watch()) { family, device, policy ->
+            combine(
+                family.watch(), device.watch(), device.policy().watch(), shownUsage(),
+            ) { family, device, policy, usage ->
                 val parts = listOf(family, device, policy)
                 val overview = ChildOverview(
                     guardianName = family.valueOrNull?.getString("guardianName").orEmpty(),
                     lastSync = device.valueOrNull?.toDeviceStatus()?.lastSync,
                     policy = policy.valueOrNull?.toPolicy() ?: NoRules,
                     capability = ManagementCapability.UNMANAGED,
-                    usage = Load.Empty,
+                    usage = usage,
                 )
                 when {
                     Load.AccessEnded in parts -> Load.AccessEnded
@@ -267,8 +323,11 @@ class FirebaseBackend(
             val battery = context.getSystemService(BatteryManager::class.java)
                 ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 ?.takeIf { it in 0..100 }
+            val now = Instant.now()
+            val allowed = usage.isAllowed()
             val status = mapOf(
                 "batteryPercent" to battery,
+                "usageAccess" to allowed,
                 "lastSeenAt" to FieldValue.serverTimestamp(),
             )
             // Without a connection Firestore waits forever instead of failing.
@@ -276,7 +335,22 @@ class FirebaseBackend(
                 device.update(status).await()
                 true
             } ?: throw IOException("No answer")
-            Unit
+            // Recorded even without the permission: nothing from before the pairing is ever sent.
+            val since = sharing.since(deviceId, now)
+            if (allowed) sendUsage(since, now)
+        }
+
+        /** Repeats the last sent day, which was not over yet, and adds the days after it. */
+        private suspend fun sendUsage(since: Instant, now: Instant) {
+            val today = now.atZone(clock.zone).toLocalDate()
+            val first = maxOf(
+                sharing.sentThrough(deviceId) ?: since.atZone(clock.zone).toLocalDate(),
+                today.minusDays(UsageReport.PERIOD_DAYS - 1L),
+            ).coerceAtMost(today) // The clock may have been set back.
+            for (day in usage.days(first, since, now)) {
+                signedInPost("/v1/self/usage", day.toJson())
+                sharing.markSent(deviceId, day.date)
+            }
         }
     }
 

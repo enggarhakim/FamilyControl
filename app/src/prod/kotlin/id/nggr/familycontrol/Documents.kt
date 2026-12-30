@@ -6,13 +6,17 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QuerySnapshot
+import id.nggr.familycontrol.domain.AppUsage
 import id.nggr.familycontrol.domain.AuditEvent
 import id.nggr.familycontrol.domain.AuditType
 import id.nggr.familycontrol.domain.BedtimeWindow
 import id.nggr.familycontrol.domain.DeviceStatus
 import id.nggr.familycontrol.domain.FamilyPolicy
 import id.nggr.familycontrol.domain.Load
+import id.nggr.familycontrol.domain.UsageDay
+import id.nggr.familycontrol.domain.UsageReport
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -70,6 +74,34 @@ val <T> Load<T>.valueOrNull: T?
     }
 
 val NoRules = FamilyPolicy(version = 0, dailyLimit = null, bedtime = null)
+
+/** Null when an entry is not what the Worker writes. A partial day would look like less usage. */
+fun parseUsageDay(date: String?, apps: Any?): UsageDay? = runCatching {
+    UsageDay(
+        LocalDate.parse(date),
+        (apps as List<*>).map { entry ->
+            val app = entry as Map<*, *>
+            AppUsage(
+                packageName = app["packageName"] as String,
+                displayName = app["name"] as String,
+                foreground = Duration.ofMillis((app["foregroundMs"] as Number).toLong()),
+            )
+        },
+    )
+}.getOrNull()
+
+fun DocumentSnapshot.toUsageDay(): UsageDay? = parseUsageDay(getString("date"), get("apps"))
+
+/**
+ * What a guardian sees. [access] is what the phone last reported about its permission: null
+ * before the first report.
+ */
+fun usageLoad(access: Boolean?, today: LocalDate, days: Load<List<UsageDay>>): Load<UsageReport> =
+    when {
+        access == false -> Load.PermissionMissing
+        days.valueOrNull?.isEmpty() == true -> Load.Empty
+        else -> days.mapValue { UsageReport.lastSevenDays(today, it) }
+    }
 
 fun DocumentSnapshot.toDeviceStatus() = DeviceStatus(
     id = id,

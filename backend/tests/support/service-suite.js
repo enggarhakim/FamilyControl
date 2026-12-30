@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LIMITS, MINUTE, createService } from '../../worker/src/service.js';
+import { DAY, LIMITS, MINUTE, createService } from '../../worker/src/service.js';
 
 export const guardianA = { uid: 'guardian-a', provider: 'google.com', name: 'Ibu Sari' };
 export const guardianB = { uid: 'guardian-b', provider: 'google.com', name: 'Pak Budi' };
@@ -201,5 +201,96 @@ export function serviceSuite(label, newStore) {
     wait(11 * MINUTE);
     await service.deleteExpired();
     assert.equal((await service.inspectInvitation({ code }, 'home')).result, 'INVALID');
+  });
+
+  const app = (packageName, foregroundMs, name = packageName) => ({ packageName, name, foregroundMs });
+
+  scenario('a phone reports usage for itself only', async ({ service, store, pair }) => {
+    const { user, familyId, deviceId } = await pair(guardianA);
+    const day = { date: '2026-12-29', apps: [app('com.game', 5 * MINUTE, 'Game Balok')] };
+    const path = `families/${familyId}/devices/${deviceId}/usageDays/2026-12-29`;
+    assert.deepEqual(await service.saveUsage(user, { ...day, deviceId: 'x', extra: 1 }), { result: 'SAVED' });
+    // A later upload of the same day replaces it.
+    day.apps[0].foregroundMs = 9 * MINUTE;
+    await service.saveUsage(user, day);
+    const saved = await store.read(path);
+    assert.deepEqual(saved.apps, day.apps);
+    assert.deepEqual(Object.keys(saved).sort(), ['apps', 'date', 'expiresAt', 'receivedAt']);
+    await rejects(service.saveUsage(guardianA, day), 'FORBIDDEN');
+    await rejects(service.saveUsage({ uid: 'device_x', provider: 'custom' }, day), 'FORBIDDEN');
+    await service.revokeDevice(guardianA, { deviceId });
+    await rejects(service.saveUsage(user, day), 'FORBIDDEN');
+  });
+
+  scenario('usage is validated', async ({ service, pair }) => {
+    const { user } = await pair(guardianA);
+    const good = { date: '2026-12-29', apps: [] };
+    assert.equal((await service.saveUsage(user, good)).result, 'SAVED');
+    for (const bad of [
+      { date: '2026-12-31' }, { date: '2026-12-01' }, { date: '2026-02-30' }, { date: '../x' },
+      { date: 20261229 }, { date: undefined }, { apps: null }, { apps: [null] },
+      { apps: [app('a/b', 1)] }, { apps: [app('a', -1)] }, { apps: [app('a', 1.5)] },
+      { apps: [app('a', 26 * 60 * MINUTE)] }, { apps: [app('a', 1), app('a', 2)] },
+      { apps: Array.from({ length: LIMITS.appsPerDay + 1 }, (_, i) => app(`a${i}`, 1)) },
+    ]) await rejects(service.saveUsage(user, { ...good, ...bad }), 'INVALID_INPUT');
+  });
+
+  scenario('usage and history disappear after 30 days', async ({ service, store, pair, wait }) => {
+    const { user, familyId, deviceId } = await pair(guardianA);
+    const device = `families/${familyId}/devices/${deviceId}`;
+    await service.saveUsage(user, { date: '2026-12-29', apps: [app('com.game', 1)] });
+    const left = async () => [
+      (await store.list(`${device}/usageDays`)).length, (await store.list(`${device}/auditEvents`)).length,
+    ];
+    wait(29 * DAY);
+    await service.deleteExpired();
+    assert.deepEqual(await left(), [1, 1]);
+    wait(2 * DAY);
+    await service.deleteExpired();
+    assert.deepEqual(await left(), [0, 0]);
+    assert.ok(await store.read(device));
+  });
+
+  scenario('deleting an account removes the whole family and nothing else', async ({ service, store, pair }) => {
+    const first = await pair(guardianA);
+    const second = await pair(guardianA);
+    const other = await pair(guardianB);
+    const day = { date: '2026-12-29', apps: [app('com.game', 1)] };
+    for (const { user } of [first, second, other]) await service.saveUsage(user, day);
+    const { code } = await service.createInvitation(guardianA);
+    await service.createUnlinkCode(guardianA, { deviceId: first.deviceId });
+    await rejects(service.deleteFamily(first.user), 'FORBIDDEN');
+
+    assert.deepEqual(await service.deleteFamily(guardianA), { result: 'DELETED' });
+    const { familyId, deviceId } = first;
+    for (const path of [
+      `families/${familyId}`, `families/${familyId}/members/${guardianA.uid}`,
+      `families/${familyId}/devices/${deviceId}`,
+      `families/${familyId}/devices/${deviceId}/usageDays/2026-12-29`,
+      `families/${familyId}/devices/${second.deviceId}/usageDays/2026-12-29`,
+      `unlinkCodes/${deviceId}`, `principals/${first.user.uid}`, `principals/${guardianA.uid}`,
+    ]) assert.equal(await store.read(path), null, path);
+    assert.deepEqual(await store.list(`families/${familyId}/devices/${deviceId}/auditEvents`), []);
+    assert.equal((await service.inspectInvitation({ code }, 'home')).result, 'INVALID');
+    await rejects(service.saveUsage(first.user, day), 'FORBIDDEN');
+    // The child phone must be able to return to the start.
+    assert.deepEqual(await service.unlinkSelf(first.user, {}), { result: 'REVOKED' });
+
+    assert.equal((await service.saveUsage(other.user, day)).result, 'SAVED');
+    assert.deepEqual(await service.deleteFamily(guardianA), { result: 'DELETED' });
+    assert.notEqual((await service.enrollGuardian(guardianA)).familyId, familyId);
+  });
+
+  scenario('an interrupted deletion stays closed and can be repeated', async ({ service, store, pair }) => {
+    const { familyId, deviceId } = await pair(guardianA);
+    const { deleteTree } = store;
+    store.deleteTree = async () => { throw new Error('store down'); };
+    await assert.rejects(service.deleteFamily(guardianA), /store down/);
+    store.deleteTree = deleteTree;
+    await rejects(service.createInvitation(guardianA), 'FORBIDDEN');
+    await rejects(service.enrollGuardian(guardianA), 'DELETION_PENDING');
+    assert.ok(await store.read(`families/${familyId}/devices/${deviceId}`));
+    assert.deepEqual(await service.deleteFamily(guardianA), { result: 'DELETED' });
+    assert.equal(await store.read(`families/${familyId}/devices/${deviceId}`), null);
   });
 }

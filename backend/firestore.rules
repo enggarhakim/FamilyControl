@@ -28,8 +28,9 @@ service cloud.firestore {
         allow list: if isGuardian();
         allow update: if isDevice(deviceId)
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['batteryPercent', 'lastSeenAt'])
+            .hasOnly(['batteryPercent', 'lastSeenAt', 'usageAccess'])
           && request.resource.data.lastSeenAt == request.time
+          && request.resource.data.usageAccess is bool
           && (request.resource.data.batteryPercent == null
             || (request.resource.data.batteryPercent is int
               && request.resource.data.batteryPercent >= 0
@@ -41,10 +42,14 @@ service cloud.firestore {
         match /auditEvents/{eventId} {
           allow read: if isGuardian() || isDevice(deviceId);
         }
+        // Written by the Worker, which checks every entry of the list.
+        match /usageDays/{date} {
+          allow read: if isGuardian() || isDevice(deviceId);
+        }
       }
     }
 
-    // Default for every other path, including usage data until Phase 3.
+    // Default for every other path.
     match /{document=**} {
       allow read, write: if false;
     }

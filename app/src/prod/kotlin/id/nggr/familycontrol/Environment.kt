@@ -37,6 +37,7 @@ fun createEnvironment(app: Application): AppEnvironment {
         "prod:${BuildConfig.FIREBASE_PROJECT_ID}",
         FirebaseBackend(app, firebase, signIn, BuildConfig.API_URL),
         demo = null,
+        monitor = ChildMonitor(app),
     )
 }
 

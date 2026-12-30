@@ -143,6 +143,25 @@
     <string name="reset_revoke_failed">Akses belum bisa dicabut, jadi HP ini masih terhubung. Periksa koneksi, lalu coba lagi.</string>
     <string name="reset_clear_failed">Akses sudah dicabut, tetapi data di HP ini belum terhapus. Coba lagi.</string>
 
+    <string name="delete_title">Hapus akun dan data keluarga</string>
+    <string name="delete_body">Semua yang tersimpan di server untuk keluarga ini akan dihapus permanen.</string>
+    <string name="delete_devices">Semua HP anak dilepas dan berhenti berbagi data</string>
+    <string name="delete_usage">Ringkasan pemakaian, aturan, dan riwayat kejadian dihapus</string>
+    <string name="delete_account">Pendaftaran Anda sebagai orang tua dihapus</string>
+    <string name="delete_app_note">Aplikasi di HP anak tetap terpasang dan perlu dihapus sendiri. Akun Google Anda tidak ikut terhapus.</string>
+    <string name="delete_action">Hapus semuanya</string>
+    <string name="delete_confirm_title">Hapus akun dan data keluarga?</string>
+    <string name="delete_confirm_body">Data yang sudah dihapus tidak bisa dikembalikan.</string>
+    <string name="delete_confirm">Hapus permanen</string>
+    <string name="delete_failed">Penghapusan belum selesai. Periksa koneksi, lalu coba lagi.</string>
+
+    <string name="usage_access_body">Buka pengaturan Android, pilih Family Guard, lalu nyalakan izinnya. Kamu bisa mematikannya lagi kapan saja, dan orang tuamu akan melihat bahwa izinnya mati.</string>
+    <string name="usage_access_open">Buka pengaturan izin</string>
+    <string name="usage_access_restricted">Kalau tombolnya abu-abu, buka Info aplikasi Family Guard, ketuk titik tiga di kanan atas, lalu pilih izinkan setelan terbatas.</string>
+    <string name="notification_title">Tampilkan tanda pendampingan</string>
+    <string name="notification_body">Family Guard memasang notifikasi tetap supaya kamu selalu tahu aplikasi ini sedang aktif.</string>
+    <string name="notification_allow">Izinkan notifikasi</string>
+
     <string name="monitoring_on">Family Guard aktif di HP ini</string>
     <string name="guardian_sees">%1$s bisa melihat ringkasan pemakaianmu.</string>
     <string name="sync_now">Kirim data sekarang</string>

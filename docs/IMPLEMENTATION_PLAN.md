@@ -21,6 +21,18 @@ A phase starts only when the gate before it has passed.
 - [ ] Stable signing key for test builds, needed by Google sign-in
 - [ ] First deployment and pairing on two physical phones
 
+## Phase 3, tasks
+
+- [x] Usage read from Android's events, per app and local day, starting at the pairing
+- [x] Child phone uploads through the Worker every 30 minutes and on request
+- [x] Permission onboarding; a missing permission is reported instead of numbers
+- [x] Ongoing notification on the child phone
+- [x] Usage and history removed after 30 days
+- [x] Guardian can delete the account with all family data
+- [ ] Two physical phones: real usage, permission switched off, restart, battery saver, offline for a day
+
+Room is not used, see decision 22.
+
 ## P0 acceptance checklist
 
 - [x] The same APK offers both roles
@@ -31,5 +43,5 @@ A phase starts only when the gate before it has passed.
 - [ ] Guardian identity verified by a server (tested with generated keys, not yet with a real Google account)
 - [x] Cross-family access rejected by a server (emulator)
 - [x] Used and expired invitations rejected by a server (emulator)
-- [ ] Real usage summary with the child's permission
-- [ ] Account and data deletion
+- [ ] Real usage summary with the child's permission (automated tests only, not yet on a phone)
+- [x] Account and data deletion (emulator)

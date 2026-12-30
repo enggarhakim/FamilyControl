@@ -52,6 +52,7 @@ private fun ChildHome(
     viewModel: AppViewModel,
 ) =
     Page(stringResource(R.string.tab_home)) {
+        if (viewModel.readsUsage && load !is Load.AccessEnded) NotificationRequest(viewModel::refreshMonitoring)
         val syncFailed by controller.syncFailed.collectAsStateWithLifecycle()
         LoadContent(load) { overview ->
             Panel {
@@ -68,6 +69,9 @@ private fun ChildHome(
                 if (syncFailed) ErrorNote(stringResource(R.string.sync_failed))
             }
             LoadContent(overview.usage) { TodayPanel(it, overview.policy) }
+            if (viewModel.readsUsage) {
+                UsageAccessRequest(overview.usage is Load.PermissionMissing, controller::syncNow)
+            }
         }
         if (load is Load.AccessEnded) {
             form.error?.let { ErrorNote(stringResource(it)) }

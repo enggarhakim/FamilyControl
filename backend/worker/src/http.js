@@ -1,6 +1,8 @@
 import { ServiceError } from './service.js';
 
 const MAX_BODY = 2048;
+/** One day of usage: up to 100 apps. */
+const MAX_USAGE_BODY = 48 * 1024;
 
 const json = (status, body) => new Response(JSON.stringify(body), {
   status,
@@ -23,9 +25,9 @@ export function clientKey(address) {
   return groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':');
 }
 
-async function readJson(request) {
+async function readJson(request, limit) {
   const body = await request.text();
-  if (body.length > MAX_BODY) throw new ServiceError('INVALID_INPUT', 400);
+  if (body.length > limit) throw new ServiceError('INVALID_INPUT', 400);
   try {
     return body ? JSON.parse(body) : {};
   } catch {
@@ -51,6 +53,8 @@ export function createHandler({ service, verifyIdToken, log = console.error }) {
     '/v1/devices/policy': signedIn(service.savePolicy),
     '/v1/devices/unlink-code': signedIn(service.createUnlinkCode),
     '/v1/devices/revoke': signedIn(service.revokeDevice),
+    '/v1/guardian/delete': signedIn(service.deleteFamily),
+    '/v1/self/usage': signedIn(service.saveUsage),
     '/v1/self/unlink': signedIn(service.unlinkSelf),
   };
 
@@ -59,8 +63,9 @@ export function createHandler({ service, verifyIdToken, log = console.error }) {
     const route = Object.hasOwn(routes, pathname) ? routes[pathname] : null;
     if (!route) return json(404, { error: 'NOT_FOUND' });
     if (request.method !== 'POST') return json(405, { error: 'METHOD_NOT_ALLOWED' });
+    const limit = pathname === '/v1/self/usage' ? MAX_USAGE_BODY : MAX_BODY;
     try {
-      return json(200, await route(request, await readJson(request)));
+      return json(200, await route(request, await readJson(request, limit)));
     } catch (error) {
       if (error instanceof ServiceError) return json(error.status, { error: error.code });
       // Route and message only: never codes, tokens or names.

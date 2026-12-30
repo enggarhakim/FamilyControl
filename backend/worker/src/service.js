@@ -9,9 +9,10 @@
  *   attempts/{key}                server only: rate limits
  *   families/{f}                  readable by active members
  *   families/{f}/members/{uid}    used by firestore.rules to authorize every read
- *   families/{f}/devices/{d}      plus policies/current and auditEvents/{id}
+ *   families/{f}/devices/{d}      plus policies/current, auditEvents/{id} and usageDays/{date}
  */
 export const MINUTE = 60_000;
+export const DAY = 24 * 60 * MINUTE;
 export const LIMITS = {
   codeValidity: 10 * MINUTE,
   window: 15 * MINUTE,
@@ -20,6 +21,9 @@ export const LIMITS = {
   failuresOverall: 50,
   codesPerGuardian: 20,
   devicesPerFamily: 10,
+  appsPerDay: 100,
+  // Usage and history are removed after this time.
+  retention: 30 * DAY,
 };
 
 export class ServiceError extends Error {
@@ -64,6 +68,31 @@ function readPolicy(input) {
   return { version, dailyLimitMinutes, bedtimeStart, bedtimeEnd };
 }
 
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const PACKAGE = /^[A-Za-z0-9_.]{1,255}$/;
+
+/** One local calendar day of app names and durations. Everything else in the input is dropped. */
+function readUsageDay(input, now) {
+  const { date, apps } = input ?? {};
+  const start = typeof date === 'string' && DATE.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  // The phone reports seven days in its own time zone, which can be a day off from UTC. The
+  // round trip refuses dates that do not exist, such as 30 February.
+  const dateOk = start > now - 9 * DAY && start < now + DAY
+    && new Date(start).toISOString().startsWith(date);
+  if (!dateOk || !Array.isArray(apps) || apps.length > LIMITS.appsPerDay) throw invalidInput();
+  const seen = new Set();
+  const clean = apps.map((app) => {
+    const { packageName, name, foregroundMs } = app ?? {};
+    // A day has 25 hours when daylight saving time ends.
+    const ok = typeof packageName === 'string' && PACKAGE.test(packageName) && !seen.has(packageName)
+      && Number.isInteger(foregroundMs) && foregroundMs >= 0 && foregroundMs <= 25 * 60 * MINUTE;
+    if (!ok) throw invalidInput();
+    seen.add(packageName);
+    return { packageName, name: text(name, 60, packageName), foregroundMs };
+  });
+  return { date, apps: clean };
+}
+
 export function createService({ store, secret, mintToken, now = Date.now, newCode = randomCode }) {
   if (typeof secret !== 'string' || secret.length < 32) throw new Error('CODE_SECRET is too short');
   const at = (offset = 0) => new Date(now() + offset);
@@ -96,7 +125,7 @@ export function createService({ store, secret, mintToken, now = Date.now, newCod
 
   function audit(tx, familyId, deviceId, type, actor) {
     tx.set(`families/${familyId}/devices/${deviceId}/auditEvents/${randomId()}`, {
-      type, actor, at: at(),
+      type, actor, at: at(), expiresAt: at(LIMITS.retention),
     });
   }
 
@@ -115,6 +144,39 @@ export function createService({ store, secret, mintToken, now = Date.now, newCod
     const device = await tx.get(path);
     if (device?.enrollmentStatus !== 'ACTIVE') throw new ServiceError('NOT_FOUND', 404);
     return { path, ...device };
+  }
+
+  /**
+   * Removes everything stored for the family of a guardian. The principal goes last, so an
+   * interrupted deletion can be repeated until nothing is left.
+   */
+  async function eraseFamily(user) {
+    const familyId = await store.run(async (tx) => {
+      const principal = await tx.get(`principals/${user.uid}`);
+      if (!isGoogleUser(user) || (principal && principal.role !== 'PARENT')) throw forbidden();
+      if (!principal) return null;
+      const path = `families/${principal.familyId}/members/${user.uid}`;
+      const member = await tx.get(path);
+      if (member && !['ACTIVE', 'DELETING'].includes(member.status)) throw forbidden();
+      // From here on nobody can pair, change rules or create codes for this family.
+      if (member) tx.update(path, { status: 'DELETING' });
+      if (principal.invitation) {
+        tx.delete(`invitations/${principal.invitation}`);
+        tx.update(`principals/${user.uid}`, { invitation: null });
+      }
+      return principal.familyId;
+    });
+    if (familyId) {
+      const members = await store.list(`families/${familyId}/members`);
+      const devices = members.filter((member) => member.data.role === 'CHILD');
+      // Access of the phones ends before their data goes, so they cannot upload in between.
+      await store.deleteAll(devices.flatMap(({ id, data }) => [
+        `principals/${id}`, `families/${familyId}/members/${id}`, `unlinkCodes/${data.deviceId}`,
+      ]));
+      await store.deleteTree(`families/${familyId}`);
+      await store.deleteAll([`principals/${user.uid}`]);
+    }
+    return { result: 'DELETED' };
   }
 
   function endMembership(tx, familyId, deviceId, principalUid, actor) {
@@ -155,6 +217,11 @@ export function createService({ store, secret, mintToken, now = Date.now, newCod
       if (!isGoogleUser(user)) throw forbidden();
       const existing = await tx.get(`principals/${user.uid}`);
       if (existing) {
+        const member = await tx.get(`families/${existing.familyId}/members/${user.uid}`);
+        // Signing in again must not bring back a family that is half deleted.
+        if (existing.role === 'PARENT' && member?.status !== 'ACTIVE') {
+          throw new ServiceError('DELETION_PENDING', 409);
+        }
         const { familyId } = await guardian(tx, user);
         const family = await tx.get(`families/${familyId}`);
         return { familyId, displayName: family.guardianName };
@@ -228,6 +295,7 @@ export function createService({ store, secret, mintToken, now = Date.now, newCod
           osVersion: text(input.osVersion, 20, 'Android'),
           batteryPercent: null,
           lastSeenAt: null,
+          usageAccess: null,
           enrollmentStatus: 'ACTIVE',
           createdAt: at(),
         });
@@ -275,9 +343,30 @@ export function createService({ store, secret, mintToken, now = Date.now, newCod
       return { result: 'REVOKED' };
     }),
 
+    deleteFamily: eraseFamily,
+
+    /** Replaces one day. Repeating an upload changes nothing, so a phone may retry freely. */
+    saveUsage: (user, input) => store.run(async (tx) => {
+      const principal = await tx.get(`principals/${user.uid}`);
+      if (principal?.role !== 'CHILD') throw forbidden();
+      const { familyId, deviceId } = principal;
+      const member = await tx.get(`families/${familyId}/members/${user.uid}`);
+      if (member?.status !== 'ACTIVE') throw forbidden();
+      const { date, apps } = readUsageDay(input, now());
+      tx.set(`families/${familyId}/devices/${deviceId}/usageDays/${date}`, {
+        date,
+        apps,
+        receivedAt: at(),
+        expiresAt: new Date(Date.parse(`${date}T00:00:00Z`) + LIMITS.retention),
+      });
+      return { result: 'SAVED' };
+    }),
+
     /** Repeating this after a lost response succeeds, because the device is already unlinked. */
     unlinkSelf: (user, input) => store.run(async (tx) => {
       const principal = await tx.get(`principals/${user.uid}`);
+      // The guardian deleted the family. The phone has nothing left to unlink from.
+      if (!principal && user.provider === 'custom') return { result: 'REVOKED' };
       if (principal?.role !== 'CHILD') throw forbidden();
       const { familyId, deviceId } = principal;
       const device = await tx.get(`families/${familyId}/devices/${deviceId}`);
@@ -299,7 +388,7 @@ export function createService({ store, secret, mintToken, now = Date.now, newCod
     }),
 
     async deleteExpired() {
-      for (const name of ['invitations', 'unlinkCodes', 'attempts']) {
+      for (const name of ['invitations', 'unlinkCodes', 'attempts', 'usageDays', 'auditEvents']) {
         await store.deleteExpired(name, at());
       }
     },
